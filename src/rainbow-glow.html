@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DSDiveX 彩虹光边</title>
+<!--
+  全屏彩虹光边（环绕屏幕四边的流光），视觉移植自 intelligentSTUDIO 的 Dony 覆盖层
+  （src/components/overlay/RainbowEdges.tsx / RainbowEdges.css：四条渐变光带 + 四个角光球 +
+   游走/呼吸动画；厚度层 3 倍 → 1 倍的 6s 弹性收拢）。
+  用在 DSDiveX macOS 版：Agent 一开始运行，主进程就把本页放到全屏透明置顶窗里
+  （见 lib/glowWindow.js），Agent 结束即淡出隐藏。
+
+  进入动画（本页实现）：
+    光边的显示分界线从屏幕底部中点出发，逆时针绕屏幕一圈回到起点，总时长 0.7s；
+    · 底部 → 顶部（右半圈）：匀加速
+    · 顶部 → 底部（左半圈）：匀减速
+    · 初速较快：v0 = 0.8 × 平均速度，顶点 = 1.2 × 平均速度（半圈匀加速到顶、半圈匀减回原速）
+    沿周长路径 s(t) 归一化（u = t/0.7s）：
+      u ≤ 0.5：s/L = 0.8u + 0.4u²（匀加速）
+      u > 0.5：s/L = 0.5 + 1.2w − 0.4w²，w = u − 0.5（匀减速）
+    四条光带用沿边方向的渐变遮罩逐段“点亮”：分界处留一段柔化过渡（RAMP px），
+    已走过的边段保持全亮；四角光球在分界线经过角点时点亮。
+-->
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden; user-select: none; -webkit-user-select: none;
+  }
+  * { box-sizing: border-box; }
+
+  /* 全屏光边容器：.rainbow-edges 铺满整屏（position:fixed; inset:0），紧贴物理屏幕边缘。
+     显隐：.show 淡入 150ms（Dony 的 edgesFadeIn），.leaving 淡出 200ms（overlayFadeOut）。 */
+  .rainbow-edges {
+    position: fixed; inset: 0; pointer-events: none; z-index: 20;
+    opacity: 0; transition: opacity .15s ease-out;
+  }
+  .rainbow-edges.show { opacity: 1; }
+  .rainbow-edges.leaving { opacity: 0; transition: opacity .2s ease-out; }
+
+  /* 每条边一层宿主：厚度层（3 → 1 的 6s 弹性收拢，同 Dony 的 thick-wrap） */
+  .edge-host {
+    position: absolute; inset: 0; pointer-events: none;
+    transition: transform 6s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  .host-top    { transform-origin: top center; }
+  .host-bottom { transform-origin: bottom center; }
+  .host-left   { transform-origin: left center; }
+  .host-right  { transform-origin: right center; }
+
+  /* 前进分界线的揭示层：每帧由 JS 写沿边方向的渐变 mask（已走过=黑，未到=透明，
+     分界处用 RAMP px 渐变柔化）。上下边各拆左右两半（底部中点出发 / 回到中点），
+     左右边整条一条。opacity .82 同 Dony 的 edge-ext 静止电平。 */
+  .reveal {
+    position: absolute; inset: 0; pointer-events: none; opacity: .82;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+    -webkit-mask-size: 100% 100%; mask-size: 100% 100%;
+  }
+
+  /* ===== 单条光带（38px 带宽 + blur(20px) + 向内淡出的 mask）===== */
+  .edge {
+    position: absolute;
+    background-size: 300% 100%;
+    filter: blur(20px);
+    opacity: .96;
+    pointer-events: none;
+  }
+
+  /* 上边 */
+  .edge-top-glow {
+    top: 0; left: -42px; right: -42px; height: 38px;
+    background-image: linear-gradient(90deg,
+      #FF0040,#FF2060,#FF4090,#FF6090,#FF80A0,#FFA0B0,#FFB0D0,#CC80FF,
+      #B040E0,#B030FF,#9D60E0,#7D90FF,#60A8FF,#40B0FF,#58CCF0,#70E8FF,
+      #48F0C0,#10F0B0,#58F0C0,#A0F0D0,#D0F0B0,#FFE040,#FFC840,#FFB040,
+      #FFB490,#FFC0A0,#FF90B0,#FF60A0
+    );
+    transform-origin: top center;
+    animation: flowHoriz 60s linear infinite, breatheVert 10s ease-in-out infinite;
+    -webkit-mask-image: linear-gradient(to top, transparent 0%, transparent 10%, rgba(0,0,0,.04) 22%, rgba(0,0,0,.12) 38%, rgba(0,0,0,.3) 54%, rgba(0,0,0,.55) 70%, black 88%, black 100%);
+    mask-image: linear-gradient(to top, transparent 0%, transparent 10%, rgba(0,0,0,.04) 22%, rgba(0,0,0,.12) 38%, rgba(0,0,0,.3) 54%, rgba(0,0,0,.55) 70%, black 88%, black 100%);
+  }
+
+  /* 右边 */
+  .edge-right-glow {
+    top: -42px; bottom: -42px; right: 0; width: 38px;
+    background-size: 100% 300%;
+    background-image: linear-gradient(180deg,
+      #FF60A0,#FF80B0,#FFB0D0,#D090F0,#CC80FF,#B870F0,#B030FF,#9068F0,
+      #7D90FF,#6090E0,#40B0FF,#5098E0,#70E8FF,#60D8E0,#10F0B0,#30F0C0,
+      #A0F0D0,#80D8B0,#FFE040,#FFC840,#FFB040,#FFB880,#FFC0A0,#FF90A0,
+      #FF60A0,#FF3060,#FF0040
+    );
+    transform-origin: right center;
+    animation: flowVert 64s linear infinite, breatheHorz 10s ease-in-out infinite;
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, transparent 10%, rgba(0,0,0,.04) 22%, rgba(0,0,0,.12) 38%, rgba(0,0,0,.3) 54%, rgba(0,0,0,.55) 70%, black 88%, black 100%);
+    mask-image: linear-gradient(to right, transparent 0%, transparent 10%, rgba(0,0,0,.04) 22%, rgba(0,0,0,.12) 38%, rgba(0,0,0,.3) 54%, rgba(0,0,0,.55) 70%, black 88%, black 100%);
+  }
+
+  /* 下边 */
+  .edge-bottom-glow {
+    bottom: 0; left: -42px; right: -42px; height: 38px;
+    background-image: linear-gradient(270deg,
+      #FFE040,#FFD060,#FFB040,#FFC080,#FFC0A0,#80E0C0,#50F0C0,#40E0D0,
+      #40FFE0,#40E0F0,#40D0FF,#4888E0,#4D90FF,#7450F0,#9B50FF,#B868F0,
+      #C450FF,#D888F0,#E8B4FF,#F0A0D0,#FF80B0,#FF6090,#FF4090,#FF6090,
+      #FFA040,#FFC040,#FFE040
+    );
+    transform-origin: bottom center;
+    animation: flowHorizRev 68s linear infinite, breatheVertBot 11s ease-in-out infinite;
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, transparent 10%, rgba(0,0,0,.04) 22%, rgba(0,0,0,.12) 38%, rgba(0,0,0,.3) 54%, rgba(0,0,0,.55) 70%, black 88%, black 100%);
+    mask-image: linear-gradient(to bottom, transparent 0%, transparent 10%, rgba(0,0,0,.04) 22%, rgba(0,0,0,.12) 38%, rgba(0,0,0,.3) 54%, rgba(0,0,0,.55) 70%, black 88%, black 100%);
+  }
+
+  /* 左边 */
+  .edge-left-glow {
+    top: -42px; bottom: -42px; left: 0; width: 38px;
+    background-size: 100% 300%;
+    background-image: linear-gradient(0deg,
+      #FFE040,#FFD060,#FFB040,#FFC080,#FFC0A0,#80E0C0,#50F0C0,#40E0D0,
+      #40FFE0,#40E0F0,#40D0FF,#4888E0,#4D90FF,#7450F0,#9B50FF,#B868F0,
+      #C450FF,#D888F0,#E8B4FF,#F0A0D0,#FF80B0,#FF6090,#FF4090,#FF6090,
+      #FFA040,#FFC040,#FFE040
+    );
+    transform-origin: left center;
+    animation: flowVertRev 72s linear infinite, breatheHorzL 11s ease-in-out infinite;
+    -webkit-mask-image: linear-gradient(to left, transparent 0%, transparent 10%, rgba(0,0,0,.04) 22%, rgba(0,0,0,.12) 38%, rgba(0,0,0,.3) 54%, rgba(0,0,0,.55) 70%, black 88%, black 100%);
+    mask-image: linear-gradient(to left, transparent 0%, transparent 10%, rgba(0,0,0,.04) 22%, rgba(0,0,0,.12) 38%, rgba(0,0,0,.3) 54%, rgba(0,0,0,.55) 70%, black 88%, black 100%);
+  }
+
+  /* ===== 四角光球（44px 圆，向外溢出后向内淡出）：分界线经过角点时点亮 ===== */
+  .corner {
+    position: fixed; width: 44px; height: 44px; border-radius: 50%;
+    filter: blur(22px); opacity: 0; transform: scale(.35); z-index: 21; pointer-events: none;
+    transition: opacity .16s ease-out, transform .24s cubic-bezier(.34, 1.56, .64, 1);
+  }
+  .corner.on { opacity: .78; transform: scale(1); }
+  .corner-tl { top: -18px; left: -18px;
+    background: radial-gradient(circle at 30% 30%, #FF6B9D, #C44DFF 35%, #4D8AFF 60%, transparent 100%); }
+  .corner-tr { top: -18px; right: -18px;
+    background: radial-gradient(circle at 70% 30%, #FF6B9D, #C44DFF 35%, #4D8AFF 60%, transparent 100%); }
+  .corner-bl { bottom: -18px; left: -18px;
+    background: radial-gradient(circle at 30% 70%, #FFD84D, #4DFFD9 35%, #4D8AFF 60%, transparent 100%); }
+  .corner-br { bottom: -18px; right: -18px;
+    background: radial-gradient(circle at 70% 70%, #FFD84D, #4DFFD9 35%, #4D8AFF 60%, transparent 100%); }
+
+  /* ===== 动画：渐变沿边游走（60–72s 一圈）+ 光带缓慢呼吸（10–11s）===== */
+  @keyframes flowHoriz    { 0% { background-position: 0% 0%; } 100% { background-position: 300% 0%; } }
+  @keyframes flowHorizRev { 0% { background-position: 300% 0%; } 100% { background-position: 0% 0%; } }
+  @keyframes flowVert     { 0% { background-position: 0% 0%; } 100% { background-position: 0% 300%; } }
+  @keyframes flowVertRev  { 0% { background-position: 0% 300%; } 100% { background-position: 0% 0%; } }
+  @keyframes breatheVert    { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.1); } }
+  @keyframes breatheVertBot { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.08); } }
+  @keyframes breatheHorz    { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(1.1); } }
+  @keyframes breatheHorzL   { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(1.08); } }
+</style>
+</head>
+<body>
+<!-- 结构：edge-host（厚度 transform）→ reveal（沿边 reveal mask）→ edge（光带本体）。
+     上/下边各有左右两份（底部中点出发 → 右侧 → 顶部 → 左侧 → 回到底部中点）。 -->
+<div class="rainbow-edges" id="edges" aria-hidden="true">
+  <div class="edge-host host-top">
+    <div class="reveal" id="rv-tr"><div class="edge edge-top-glow"></div></div>
+    <div class="reveal" id="rv-tl"><div class="edge edge-top-glow"></div></div>
+  </div>
+  <div class="edge-host host-bottom">
+    <div class="reveal" id="rv-br"><div class="edge edge-bottom-glow"></div></div>
+    <div class="reveal" id="rv-bl"><div class="edge edge-bottom-glow"></div></div>
+  </div>
+  <div class="edge-host host-left">
+    <div class="reveal" id="rv-l"><div class="edge edge-left-glow"></div></div>
+  </div>
+  <div class="edge-host host-right">
+    <div class="reveal" id="rv-r"><div class="edge edge-right-glow"></div></div>
+  </div>
+
+  <div class="corner corner-tl" id="corner-tl"></div>
+  <div class="corner corner-tr" id="corner-tr"></div>
+  <div class="corner corner-bl" id="corner-bl"></div>
+  <div class="corner corner-br" id="corner-br"></div>
+</div>
+
+<script>
+(() => {
+  'use strict'
+  // ===== 进入动画参数 =====
+  const INTRO_MS = 700   // 分界线绕屏幕一圈的总时长（用户要求 0.7s）
+  // 速度曲线（归一化 ds/du，u = t/INTRO_MS；平均速度 = L/INTRO_MS）：
+  //   右半圈（底部中点 → 顶部中点）：v = 0.8 + 0.8u  → 匀加速，初速 0.8×平均（较快），到顶 1.2×平均
+  //   左半圈（顶部中点 → 底部中点）：v = 1.2 − 0.8(u−0.5) → 匀减速，回到 0.8×平均
+  //   位移为速度积分：u≤0.5: 0.8u + 0.4u²；后半：0.5 + 1.2w − 0.4w²（w=u−0.5）
+  function progressAt(u) {
+    if (u <= 0) return 0
+    if (u >= 1) return 1
+    if (u <= 0.5) return 0.8 * u + 0.4 * u * u
+    const w = u - 0.5
+    return 0.5 + 1.2 * w - 0.4 * w * w
+  }
+  const RAMP = 60        // 分界处柔化带宽度（px）：前 60px 从透明渐变到全亮，之后全亮
+  const CLEAR = 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0))'
+
+  const $ = (id) => document.getElementById(id)
+  const edgesEl = $('edges')
+  const rvBR = $('rv-br'), rvBL = $('rv-bl'), rvR = $('rv-r'), rvL = $('rv-l'), rvTR = $('rv-tr'), rvTL = $('rv-tl')
+  const hosts = Array.from(document.querySelectorAll('.edge-host'))
+  const corners = {
+    br: $('corner-br'), tr: $('corner-tr'), tl: $('corner-tl'), bl: $('corner-bl'),
+  }
+
+  let raf = 0
+  let startTs = 0
+
+  // 渐变 mask 字符串；stops: [[alpha(0..1), px], ...]（位置单调递增）
+  function grad(dir, stops) {
+    return 'linear-gradient(' + dir + ', ' + stops.map(([a, p]) =>
+      'rgba(0,0,0,' + (Math.round(a * 1000) / 1000) + ') ' + (Math.round(p * 10) / 10) + 'px'
+    ).join(', ') + ')'
+  }
+  function setMask(el, css) {
+    if (el.__mask === css) return
+    el.__mask = css
+    el.style.webkitMaskImage = css
+    el.style.maskImage = css
+  }
+
+  // ===== 沿周长路径 s（0..L）把“已走过”的边段点亮 =====
+  // 路径（逆时针，起点 = 底部中点）：
+  //   0 … W/2            底部右半（中点 → 右下角）
+  //   W/2 … W/2+H        右边（右下角 → 右上角）
+  //   W/2+H … 3W/2+H     上边（右上角 → 左上角，经过顶部中点 = 半周长）
+  //   3W/2+H … 3W/2+2H   左边（左上角 → 左下角）
+  //   3W/2+2H … L        底部左半（左下角 → 中点）
+  function applyReveal(f) {
+    const W = window.innerWidth, H = window.innerHeight
+    const L = 2 * (W + H)
+    const s = Math.max(0, Math.min(1, f)) * L
+    const S_BR = W / 2, S_TR = W / 2 + H, S_TC = W + H
+    const S_TL = 1.5 * W + H, S_BL = 1.5 * W + 2 * H
+
+    // --- 底部右半：中点 → 右下角（硬起于中点，分界处柔化）---
+    if (s >= S_BR) {
+      setMask(rvBR, grad('to right', [[0, 0], [0, W / 2], [1, W / 2], [1, W]]))
+    } else if (s <= 0) {
+      setMask(rvBR, CLEAR)
+    } else {
+      const xb = W / 2 + s, len = s
+      setMask(rvBR, len < RAMP
+        ? grad('to right', [[0, 0], [0, W / 2], [len / RAMP, W / 2], [0, xb], [0, W]])
+        : grad('to right', [[0, 0], [0, W / 2], [1, W / 2], [1, xb - RAMP], [0, xb], [0, W]]))
+    }
+
+    // --- 右边：右下角 → 右上角（自下而上，分界在下界，向上柔化）---
+    if (s <= S_BR) {
+      setMask(rvR, CLEAR)
+    } else if (s >= S_TR) {
+      setMask(rvR, grad('to bottom', [[1, 0], [1, H]]))
+    } else {
+      const len = s - S_BR, yb = H - len
+      setMask(rvR, len < RAMP
+        ? grad('to bottom', [[0, 0], [0, yb], [len / RAMP, H]])
+        : grad('to bottom', [[0, 0], [0, yb], [1, yb + RAMP], [1, H]]))
+    }
+
+    // --- 上边右半：右上角 → 顶部中点（自右向左，最终只覆盖右半）---
+    if (s < S_TR) {
+      setMask(rvTR, CLEAR)
+    } else if (s >= S_TC) {
+      setMask(rvTR, grad('to right', [[0, 0], [0, W / 2], [1, W / 2], [1, W]]))
+    } else {
+      const len = s - S_TR, xb = W - len
+      setMask(rvTR, len < RAMP
+        ? grad('to right', [[0, 0], [0, xb], [len / RAMP, W]])
+        : grad('to right', [[0, 0], [0, xb], [1, xb + RAMP], [1, W]]))
+    }
+
+    // --- 上边左半：顶部中点 → 左上角（继续向左，只覆盖左半）---
+    if (s < S_TC) {
+      setMask(rvTL, CLEAR)
+    } else if (s >= S_TL) {
+      setMask(rvTL, grad('to right', [[1, 0], [1, W / 2], [0, W / 2], [0, W]]))
+    } else {
+      const len = s - S_TC, xb = W / 2 - len
+      setMask(rvTL, len < RAMP
+        ? grad('to right', [[0, 0], [0, xb], [len / RAMP, W / 2], [0, W / 2], [0, W]])
+        : grad('to right', [[0, 0], [0, xb], [1, xb + RAMP], [1, W / 2], [0, W / 2], [0, W]]))
+    }
+
+    // --- 左边：左上角 → 左下角（自上而下，分界在下界，向下柔化）---
+    if (s < S_TL) {
+      setMask(rvL, CLEAR)
+    } else if (s >= S_BL) {
+      setMask(rvL, grad('to bottom', [[1, 0], [1, H]]))
+    } else {
+      const len = s - S_TL
+      setMask(rvL, len < RAMP
+        ? grad('to bottom', [[1, 0], [0, len], [0, H]])
+        : grad('to bottom', [[1, 0], [1, len - RAMP], [0, len], [0, H]]))
+    }
+
+    // --- 底部左半：左下角 → 底部中点（自左向右，只覆盖左半，终点接回中点）---
+    if (s < S_BL) {
+      setMask(rvBL, CLEAR)
+    } else if (s >= L) {
+      setMask(rvBL, grad('to right', [[1, 0], [1, W / 2], [0, W / 2], [0, W]]))
+    } else {
+      const len = s - S_BL
+      setMask(rvBL, len < RAMP
+        ? grad('to right', [[1, 0], [0, len], [0, W]])
+        : grad('to right', [[1, 0], [1, len - RAMP], [0, len], [0, W]]))
+    }
+
+    // 四角光球：分界线经过角点即点亮（右下 → 右上 → 左上 → 左下）
+    if (s >= S_BR) corners.br.classList.add('on')
+    if (s >= S_TR) corners.tr.classList.add('on')
+    if (s >= S_TL) corners.tl.classList.add('on')
+    if (s >= S_BL) corners.bl.classList.add('on')
+  }
+
+  // 厚度：起手 3 倍（114px 宽光晕），分界线到顶后收到 1 倍（38px 光带），挂 CSS 的 6s 弹性过渡
+  function setThickness(t) {
+    for (const h of hosts) {
+      h.style.transform = h.classList.contains('host-top') || h.classList.contains('host-bottom')
+        ? `scaleY(${t})` : `scaleX(${t})`
+    }
+  }
+
+  function stopIntro() {
+    if (raf) cancelAnimationFrame(raf)
+    raf = 0
+  }
+
+  // 显示：分界线从底部中点逆时针绕一圈回到中点（0.7s），之后光边保持流光呼吸
+  // intro === false：静默恢复（窗口重建后直接全亮，不重播 0.7s 入场动画）
+  function show(intro) {
+    stopIntro()
+    edgesEl.classList.remove('leaving')
+    const animate = intro !== false
+
+    // 复位（不带过渡）：四角熄灭、厚度回到 3 倍（静默时直接 1 倍）
+    for (const c of Object.values(corners)) c.style.transition = 'none'
+    corners.br.classList.remove('on'); corners.tr.classList.remove('on')
+    corners.tl.classList.remove('on'); corners.bl.classList.remove('on')
+    for (const h of hosts) h.style.transition = 'none'
+
+    if (!animate) {
+      setThickness(1)
+      for (const c of Object.values(corners)) c.classList.add('on')
+      applyReveal(1)
+      edgesEl.style.transition = 'none'
+      void edgesEl.offsetWidth
+      for (const c of Object.values(corners)) c.style.transition = ''
+      for (const h of hosts) h.style.transition = ''
+      edgesEl.classList.add('show')
+      void edgesEl.offsetWidth
+      edgesEl.style.transition = ''
+      return
+    }
+
+    setThickness(3)
+    void edgesEl.offsetWidth
+    for (const c of Object.values(corners)) c.style.transition = ''
+    for (const h of hosts) h.style.transition = ''
+
+    applyReveal(0)
+    edgesEl.classList.add('show')
+    startTs = 0
+    let thickSettled = false
+
+    const tick = (ts) => {
+      if (!startTs) startTs = ts
+      const u = Math.min((ts - startTs) / INTRO_MS, 1)
+      applyReveal(progressAt(u))
+      if (!thickSettled && u >= 0.5) {
+        thickSettled = true
+        setThickness(1) // 分界线到顶（半圈）→ 光晕厚度开始 3→1 收拢
+      }
+      if (u < 1) {
+        raf = requestAnimationFrame(tick)
+      } else {
+        raf = 0
+        applyReveal(1)
+        if (!thickSettled) { thickSettled = true; setThickness(1) }
+      }
+    }
+    raf = requestAnimationFrame(tick)
+  }
+
+  // 隐藏：只做淡出；窗口由主进程在淡出后 hide()
+  function hide() {
+    stopIntro()
+    edgesEl.classList.remove('show')
+    edgesEl.classList.add('leaving')
+  }
+
+  applyReveal(0)
+  window.__rainbowEdge = { show, hide, INTRO_MS }
+})()
+</script>
+</body>
+</html>

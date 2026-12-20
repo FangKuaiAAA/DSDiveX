@@ -1,0 +1,14 @@
+{
+  "name": "dsdivex-mac",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DSDiveX mouse-only GUI agent - macOS Electron port",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "bash scripts/package_mac.sh"
+  },
+  "devDependencies": {
+    "electron": "38.8.6"
+  }
+}

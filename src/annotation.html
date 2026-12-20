@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DSDiveX 标注</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; user-select: none; -webkit-user-select: none; pointer-events: none; }
+  #root { position: fixed; inset: 0; }
+  .ann { position: absolute; max-width: 240px; padding: 7px 12px; border-radius: 10px; background: rgba(12, 22, 42, .93);
+    border: 2px solid #facc15; color: #fff8dc; font: 700 15px/1.35 -apple-system, "PingFang SC", sans-serif;
+    box-shadow: 0 6px 20px rgba(0,0,0,.45); white-space: normal; word-break: break-word; }
+  .adot { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #facc15;
+    border: 2px solid #0b1426; box-sizing: border-box; }
+  #hud { position: absolute; left: 50%; top: 74px; transform: translateX(-50%); max-width: 70vw; padding: 9px 18px; border-radius: 999px;
+    background: rgba(12, 22, 42, .92); border: 1.5px solid #60a5fa; color: #e8f3ff; font: 600 15px/1.4 -apple-system, "PingFang SC", sans-serif;
+    opacity: 0; transition: opacity .18s; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #hud.on { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<div id="hud"></div>
+<script>
+  const root = document.getElementById('root');
+  const hudEl = document.getElementById('hud');
+  let hudTimer = null;
+  window.__setAnnotations = (items) => {
+    root.textContent = '';
+    const W = window.innerWidth, H = window.innerHeight;
+    for (const it of (items || [])) {
+      const x = Math.max(0, Math.min(1000, Number(it.x) || 0)) / 1000 * W;
+      const y = Math.max(0, Math.min(1000, Number(it.y) || 0)) / 1000 * H;
+      const text = String(it.text || '').slice(0, 15);
+      const box = document.createElement('div');
+      box.className = 'ann';
+      box.textContent = text;
+      root.appendChild(box);
+      const bw = box.offsetWidth, bh = box.offsetHeight;
+      // Anchor point is the annotation's left-most point; if space on the right is
+      // insufficient, expand to the LEFT (right edge sits at the anchor).
+      let left = x;
+      if (left + bw > W - 6) left = x - bw;
+      left = Math.max(4, Math.min(W - bw - 4, left));
+      let top = y - bh / 2;
+      top = Math.max(4, Math.min(H - bh - 4, top));
+      box.style.left = left + 'px';
+      box.style.top = top + 'px';
+      const dot = document.createElement('div');
+      dot.className = 'adot';
+      dot.style.left = x + 'px';
+      dot.style.top = Math.max(4, Math.min(H - 4, y)) + 'px';
+      root.appendChild(dot);
+    }
+  };
+  window.__hud = (text) => {
+    hudEl.textContent = String(text || '').slice(0, 60);
+    hudEl.classList.add('on');
+    if (hudTimer) clearTimeout(hudTimer);
+    hudTimer = setTimeout(() => hudEl.classList.remove('on'), 2400);
+  };
+</script>
+</body>
+</html>

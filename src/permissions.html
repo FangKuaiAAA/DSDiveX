@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DSDiveX · 首次权限检查</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0a1020; color: #e8eefc; font: 13px/1.6 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+  .wrap { padding: 22px 24px 20px; }
+  h1 { margin: 0 0 6px; font-size: 18px; display: flex; align-items: center; gap: 10px; }
+  .logo { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(135deg,#38bdf8,#2563eb); color: #06101f; font-weight: 900; display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .sub { color: #8ea5c9; font-size: 12px; margin-bottom: 14px; }
+  .card { background: #101a2e; border: 1px solid #243551; border-radius: 12px; padding: 6px 14px; margin-bottom: 12px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px dashed #1c2c47; font-size: 12.5px; }
+  .row:last-child { border-bottom: none; }
+  .name { font-weight: 700; }
+  .why { color: #7e96b8; font-size: 11.5px; }
+  .ok { color: #6ee7b7; font-weight: 700; }
+  .bad { color: #fca5a5; font-weight: 700; }
+  button { border: 1px solid #2f4a72; background: #16263f; color: #dce8fa; border-radius: 8px; padding: 5px 11px; font: inherit; font-weight: 700; cursor: pointer; font-size: 12px; }
+  button:hover { border-color: #4b74ac; }
+  button.primary { background: linear-gradient(180deg,#22c55e,#16a34a); border-color: #86efac; color: #03170d; }
+  .bar { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+  .note { color: #7e96b8; font-size: 11.5px; }
+  #allBtn { padding: 9px 16px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><span class="logo">D</span>DSDiveX 需要以下系统权限</h1>
+  <div class="sub">首次启动一次性申请全部权限；授权后 DSDiveX 才能持续看屏、语音监听与操控鼠标键盘。已授权的项目会保持有效。</div>
+  <div class="card">
+    <div class="row"><div><div class="name">屏幕录制 / 屏幕与系统音频录制</div><div class="why">截取屏幕画面供视觉模型定位（不录音、不保存）</div></div><div><span id="stScreen" class="bad">检测中…</span> <button id="btnScreen">打开设置</button></div></div>
+    <div class="row"><div><div class="name">辅助功能</div><div class="why">CGEvents 鼠标/键盘注入、控件树(AX)、全局双击 Esc 停止</div></div><div><span id="stAx" class="bad">检测中…</span> <button id="btnAx">打开设置</button></div></div>
+    <div class="row"><div><div class="name">输入监控</div><div class="why">全局按键事件监听（双击 Esc 等）</div></div><div><span id="stListen" class="bad">检测中…</span> <button id="btnListen">打开设置</button></div></div>
+    <div class="row"><div><div class="name">麦克风</div><div class="why">持续语音监听（Silero VAD + SenseVoice 本地转写，不保存音频）</div></div><div><span id="stMic" class="bad">检测中…</span> <button id="btnMic">授权</button></div></div>
+  </div>
+  <div class="bar">
+    <div class="note" id="hint">点右侧“一键申请全部权限”，系统会逐项弹窗/打开对应设置面板；全部授权后本窗口自动关闭。</div>
+    <button id="allBtn" class="primary">一键申请全部权限</button>
+  </div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const rows = { screen: ['stScreen','btnScreen'], ax: ['stAx','btnAx'], listen: ['stListen','btnListen'], mic: ['stMic','btnMic'] };
+  let wasAll = false;
+  async function refresh() {
+    let p;
+    try { p = await window.dsapi.getAllPermissions(); } catch (e) { return; }
+    for (const k of Object.keys(rows)) {
+      const el = $(rows[k][0]);
+      if (p[k]) { el.textContent = '已授权'; el.className = 'ok'; }
+      else { el.textContent = '未授权'; el.className = 'bad'; }
+    }
+    if (p.all) {
+      $('hint').textContent = '全部权限已就绪，正在关闭…';
+      if (!wasAll) { wasAll = true; setTimeout(() => window.dsapi.closePermissions(), 1200); }
+    } else {
+      wasAll = false;
+      $('hint').textContent = '还有权限未授权。若系统要求重启应用，请退出并重新打开 DSDiveX。';
+    }
+  }
+  $('btnScreen').onclick = () => window.dsapi.requestPermission('screen');
+  $('btnAx').onclick = () => window.dsapi.requestPermission('ax');
+  $('btnListen').onclick = () => window.dsapi.requestPermission('listen');
+  $('btnMic').onclick = () => window.dsapi.requestPermission('mic');
+  $('allBtn').onclick = () => window.dsapi.requestPermission('all');
+  window.addEventListener('focus', refresh);
+  refresh();
+  setInterval(refresh, 900);
+</script>
+</body>
+</html>

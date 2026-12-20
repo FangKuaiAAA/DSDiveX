@@ -1,0 +1,16 @@
+# 依赖与构建产物
+node_modules/
+dist/
+models/
+.venv/
+
+# 编译产物（源码在 native/helper.swift、scripts/make_icon.swift）
+native/helper
+build/make_icon
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store

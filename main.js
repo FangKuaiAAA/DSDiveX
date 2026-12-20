@@ -1,0 +1,529 @@
+'use strict';
+const fsErr = require('fs');
+const _errLog = '/tmp/dsd_main_error.log';
+process.on('uncaughtException', (e) => { try { fsErr.appendFileSync(_errLog, 'UNCAUGHT ' + ((e && e.stack) || e) + '\n'); } catch (_) {} console.error(e); });
+process.on('unhandledRejection', (e) => { try { fsErr.appendFileSync(_errLog, 'UNHANDLED ' + ((e && e.stack) || e) + '\n'); } catch (_) {} console.error(e); });
+const { app, BrowserWindow, ipcMain, screen, shell, systemPreferences, Tray, Menu, nativeImage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { NativeHelper } = require('./lib/native');
+const { GlowWindow } = require('./lib/glowWindow');
+const { AnnotationWindow } = require('./lib/annotationWindow');
+const { VoiceService } = require('./lib/voice');
+const { buildHotwords, HOTWORD_LIMIT } = require('./lib/hotwords');
+const { Agent, DEFAULT_TASK_PROMPT } = require('./lib/agent');
+
+const IND = 180;
+
+const DEFAULT_CFG = {
+  apiKey: '',
+  baseUrl: 'https://api.deepseek.com',
+  model: 'deepseek-flash',
+  taskPrompt: DEFAULT_TASK_PROMPT,
+  maxSteps: 50,
+  historyLimit: 24,
+  settleMs: 100,
+  maxTokens: 192,
+  planMaxTokens: 1600,
+  temperature: 0,
+  mock: false,
+  voiceEnabled: true,
+  // 语音识别：qwen3mlx=本地 Qwen3-ASR-0.6B（MLX，默认）；deepseek=云端 DeepSeek ASR（/v1/tools/asr）；sensevoice=本地旧模型
+  asrProvider: 'qwen3mlx',
+  asrBaseUrl: '',   // 留空沿用 baseUrl（仅云端）
+  asrApiKey: '',    // 留空沿用 apiKey（仅云端）
+  // 本地 Qwen3-ASR 热词上下文（上限 180 条）
+  hotwordsEnabled: true,
+  hotwordsIncludeApps: true,
+  hotwordsExtra: '',
+  permsOnboarded: false,
+};
+
+function normAsrProvider(v) {
+  // 仅保留本地 Qwen3-ASR（MLX）与云端 DeepSeek ASR；旧值 local / sensevoice 一律迁移到 Qwen3-ASR
+  return String(v || '').toLowerCase() === 'deepseek' ? 'deepseek' : 'qwen3mlx';
+}
+
+let cfg = Object.assign({}, DEFAULT_CFG);
+let helper, agent, glow, annotation, voice, tray;
+let settingsWin = null, indicatorWin = null, permWin = null;
+let lastVoiceState = { state: 'starting', message: '语音加载中…' };
+
+// 独立模型包：解压到“文档/DSDiveXMODLE/”生成 文档/DSDiveXMODLE/models/...；启动前检测该位置
+const MODEL_PKG_NAME = 'DSDiveX-models-v0.1.0-macos-arm64.zip';
+const MODEL_ROOT_NAME = 'DSDiveXMODLE';
+const LOCAL_MODEL_SUBDIR = 'Qwen3-ASR-0.6B-bf16';
+const LOCAL_MODEL_FILES = [
+  'Qwen3-ASR-0.6B-bf16/config.json',
+  'Qwen3-ASR-0.6B-bf16/model.safetensors',
+  'Qwen3-ASR-0.6B-bf16/generation_config.json',
+  'Qwen3-ASR-0.6B-bf16/preprocessor_config.json',
+  'Qwen3-ASR-0.6B-bf16/tokenizer_config.json',
+  'Qwen3-ASR-0.6B-bf16/chat_template.json',
+  'Qwen3-ASR-0.6B-bf16/vocab.json',
+  'Qwen3-ASR-0.6B-bf16/merges.txt',
+  'silero_vad.onnx',
+];
+function localModelExtractDir() { return path.join(app.getPath('documents'), MODEL_ROOT_NAME); }
+function localModelsDir() { return path.join(localModelExtractDir(), 'models'); }
+function checkLocalModels() {
+  const dir = localModelsDir();
+  const missing = LOCAL_MODEL_FILES.filter((rel) => { try { return !fs.existsSync(path.join(dir, rel)); } catch (_) { return true; } });
+  return { dir, ok: missing.length === 0, missing };
+}
+function modelMissingMessage(mc) {
+  const miss = mc && mc.missing && mc.missing.length ? `，缺少：${mc.missing.join('、')}` : '';
+  return `未找到本地语音模型（${mc.dir}）${miss}。请下载独立模型包 ${MODEL_PKG_NAME} 并解压到 ${localModelExtractDir()}/（解压后应得到 models/Qwen3-ASR-0.6B-bf16 与 models/silero_vad.onnx）`;
+}
+
+function ensureDock() {
+  try { if (app.dock) app.dock.show(); } catch (_) {}
+}
+
+function cfgPath() { return path.join(app.getPath('userData'), 'config.json'); }
+function loadCfg() {
+  const p = cfgPath();
+  if (!fs.existsSync(p)) {
+    for (const name of ['dsdivex-mac', 'Electron']) {
+      const legacy = path.join(app.getPath('appData'), name, 'config.json');
+      try {
+        if (fs.existsSync(legacy)) {
+          fs.mkdirSync(path.dirname(p), { recursive: true });
+          fs.copyFileSync(legacy, p);
+          fs.chmodSync(p, 0o600);
+          break;
+        }
+      } catch (_) {}
+    }
+  }
+  let changed = false;
+  try {
+    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+    cfg = Object.assign({}, DEFAULT_CFG, raw);
+    // migrate old defaults: 25 -> 50 steps, 48 -> >=192 output tokens, 6 -> 24 history window
+    if (Number(cfg.maxSteps) === 25) { cfg.maxSteps = 50; changed = true; }
+    if (Number(cfg.maxTokens) < 160) { cfg.maxTokens = 192; changed = true; }
+    if (Number(cfg.historyLimit) === 6) { cfg.historyLimit = 24; changed = true; }
+    // 截图延迟：推荐 100ms，可在高级选项调整（0–1000ms）；仅修正缺失/越界值
+    if (cfg.settleMs == null || !Number.isFinite(Number(cfg.settleMs)) || Number(cfg.settleMs) < 0 || Number(cfg.settleMs) > 1000) { cfg.settleMs = 100; changed = true; }
+    // 旧默认值迁移 300ms → 200ms → 100ms（只迁移一次；用户之后手动改过就不再动）
+    if ((Number(cfg.settleMs) === 300 || Number(cfg.settleMs) === 200) && !cfg.settleMsUserSet) { cfg.settleMs = 100; changed = true; }
+    // built-in task page removed
+    if ('useTaskPage' in cfg) { delete cfg.useTaskPage; changed = true; }
+    if (String(cfg.taskPrompt || '').includes('仓库分拣终端')) { cfg.taskPrompt = ''; changed = true; }
+    if (cfg.asrProvider !== normAsrProvider(cfg.asrProvider)) { cfg.asrProvider = normAsrProvider(cfg.asrProvider); changed = true; }
+  } catch (_) { cfg = Object.assign({}, DEFAULT_CFG); }
+  if (changed) { try { fs.writeFileSync(p, JSON.stringify(cfg, null, 2)); fs.chmodSync(p, 0o600); } catch (_) {} }
+}
+function saveCfg(patch) {
+  const prevAsr = asrSnapshot();
+  const allowed = Object.keys(DEFAULT_CFG);
+  const next = Object.assign({}, cfg);
+  for (const k of allowed) {
+    if (patch && Object.prototype.hasOwnProperty.call(patch, k)) next[k] = patch[k];
+  }
+  for (const k of ['maxSteps', 'historyLimit', 'settleMs', 'maxTokens', 'planMaxTokens']) {
+    const n = Number(next[k]);
+    next[k] = Number.isFinite(n) ? Math.round(n) : DEFAULT_CFG[k];
+  }
+  next.settleMs = Math.max(0, Math.min(1000, Math.round(Number(next.settleMs))));
+  // 用户在设置里保存过截图延迟 → 之后不再被默认值迁移覆盖
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'settleMs')) next.settleMsUserSet = true;
+  const t = Number(next.temperature);
+  next.temperature = Number.isFinite(t) ? t : 0;
+  next.mock = !!next.mock;
+  next.voiceEnabled = next.voiceEnabled !== false;
+  next.permsOnboarded = !!next.permsOnboarded;
+  next.taskPrompt = String(next.taskPrompt == null ? '' : next.taskPrompt).slice(0, 500);
+  next.asrProvider = normAsrProvider(next.asrProvider);
+  next.asrBaseUrl = String(next.asrBaseUrl == null ? '' : next.asrBaseUrl).trim().slice(0, 300);
+  next.asrApiKey = String(next.asrApiKey == null ? '' : next.asrApiKey).trim().slice(0, 200);
+  next.hotwordsEnabled = next.hotwordsEnabled !== false;
+  next.hotwordsIncludeApps = next.hotwordsIncludeApps !== false;
+  next.hotwordsExtra = String(next.hotwordsExtra == null ? '' : next.hotwordsExtra).slice(0, 2000);
+  cfg = next;
+  try {
+    fs.mkdirSync(path.dirname(cfgPath()), { recursive: true });
+    fs.writeFileSync(cfgPath(), JSON.stringify(cfg, null, 2));
+  } catch (e) { console.error('save config failed', e); }
+  if (agent) agent.updateConfig(cfg);
+  broadcast('config', publicCfg());
+  // ASR 引擎 / Key / URL 变化：自动重启语音进程使配置生效
+  if (asrSnapshot() !== prevAsr && voice && cfg.voiceEnabled !== false && !process.env.DSD_NO_VOICE) {
+    if (voiceRestartTimer) clearTimeout(voiceRestartTimer);
+    try { voice.stop(); } catch (_) {}
+    voiceRestartTimer = setTimeout(() => { voiceRestartTimer = null; startVoice(0); }, 1000);
+    console.log('[voice] 配置变化，已重启语音监听');
+  }
+  return publicCfg();
+}
+function publicCfg() { return Object.assign({}, cfg); }
+
+// 当前生效的 ASR 配置（云端默认沿用主 API Key / Base URL；可单独覆盖）
+function asrSnapshot() {
+  const provider = normAsrProvider(cfg.asrProvider);
+  const baseUrl = String(cfg.asrBaseUrl || '').trim() || String(cfg.baseUrl || '').trim() || 'https://api.deepseek.com';
+  const apiKey = String(cfg.asrApiKey || '').trim() || String(cfg.apiKey || '').trim();
+  return JSON.stringify({
+    provider, baseUrl, apiKey,
+    hotwordsEnabled: cfg.hotwordsEnabled !== false,
+    hotwordsIncludeApps: cfg.hotwordsIncludeApps !== false,
+    hotwordsExtra: String(cfg.hotwordsExtra || ''),
+  });
+}
+let voiceRestartTimer = null;
+let voiceStartSeq = 0;
+
+// 组装热词上下文：本机 App 名称（helper sysinfo）+ 内置开发者/系统词 + 用户附加，上限 180
+async function collectHotwords(c, opts = {}) {
+  let names = [];
+  if (c.hotwordsEnabled !== false && c.hotwordsIncludeApps !== false && helper) {
+    try {
+      // 每次启动语音（含 App 启动）都重新向 helper 扫描一次已安装 App 列表，自动并入热词
+      const info = await helper.sysinfo();
+      names = ((info && info.installed) || []).map((a) => a && a.name).filter(Boolean);
+      if (opts.log) console.log(`[hotwords] 启动自动检测本机 App 列表：${names.length} 个，已加入热词`);
+    } catch (e) {
+      if (opts.log) console.log('[hotwords] 启动自动检测 App 列表失败：' + (e && e.message || e));
+    }
+  }
+  return buildHotwords({
+    installedNames: names,
+    extra: c.hotwordsExtra,
+    enabled: c.hotwordsEnabled !== false,
+    includeApps: c.hotwordsIncludeApps !== false,
+    limit: HOTWORD_LIMIT,
+  });
+}
+
+async function startVoice(muteMs) {
+  if (!voice || cfg.voiceEnabled === false) return;
+  const seq = ++voiceStartSeq;
+  let asr;
+  try { asr = JSON.parse(asrSnapshot()); } catch (_) { asr = { provider: 'qwen3mlx', baseUrl: 'https://api.deepseek.com', apiKey: '' }; }
+  if (asr.provider === 'qwen3mlx') {
+    const mc = checkLocalModels();
+    if (!mc.ok) {
+      const msg = modelMissingMessage(mc);
+      console.log('[models] ' + msg);
+      try { if (agent) agent.log(msg, 'warn'); } catch (_) {}
+      lastVoiceState = { state: 'error', message: '未找到语音模型包，请解压到 ' + mc.dir };
+      broadcast('voice', lastVoiceState);
+      return;
+    }
+    const hw = await collectHotwords(cfg, { log: true });
+    if (seq !== voiceStartSeq) return;
+    asr.hotwords = hw.context;
+    asr.hotwordCount = hw.terms.length;
+    console.log(`[voice] 热词 ${hw.terms.length}/${hw.limit}（App ${hw.counts.apps} / 内置 ${hw.counts.dev + hw.counts.sys} / 附加 ${hw.counts.extra}）${hw.truncated ? `，超出上限已截断 ${hw.truncated} 条` : ''}`);
+  }
+  if (voice.running) return;
+  try { voice.start({ muteMs: Math.max(0, Math.round(Number(muteMs) || 0)), asr }); }
+  catch (e) { console.error('voice start failed', e); }
+}
+
+function broadcast(channel, payload) {
+  for (const w of [settingsWin, indicatorWin]) {
+    if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
+  }
+}
+
+function openSettingsWindow() {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    try { settingsWin.show(); settingsWin.focus(); } catch (_) {}
+    return;
+  }
+  settingsWin = new BrowserWindow({
+    width: 990, height: 860, minWidth: 780, minHeight: 600,
+    title: 'DSDiveX · 设置',
+    backgroundColor: '#0a1020',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+  });
+  settingsWin.loadFile(path.join(__dirname, 'src', 'settings.html'));
+  settingsWin.on('closed', () => { settingsWin = null; });
+}
+
+function createIndicatorWindow() {
+  const b = screen.getPrimaryDisplay().bounds;
+  const x = Math.round(b.x + (b.width - IND) / 2);
+  const y = Math.round(b.y + 8);
+  indicatorWin = new BrowserWindow({
+    width: IND, height: IND, x, y,
+    title: 'DSDiveX 运行指示',
+    frame: false, transparent: true, resizable: false, movable: false,
+    minimizable: false, maximizable: false, fullscreenable: false,
+    alwaysOnTop: true, skipTaskbar: true, hasShadow: false, focusable: false, acceptFirstMouse: false,
+    backgroundColor: '#00000000',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+  });
+  indicatorWin.setIgnoreMouseEvents(true);
+  indicatorWin.setAlwaysOnTop(true, 'screen-saver');
+  indicatorWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  indicatorWin.loadFile(path.join(__dirname, 'src', 'indicator.html'));
+  indicatorWin.on('closed', () => { indicatorWin = null; });
+}
+
+function createTray() {
+  try {
+    let img = nativeImage.createEmpty();
+    for (const p of [path.join(__dirname, 'build', 'DSDiveX.icns'), path.join(__dirname, 'build', 'icon.icns')]) {
+      try { if (fs.existsSync(p)) { const i = nativeImage.createFromPath(p); if (!i.isEmpty()) { img = i.resize({ width: 18, height: 18 }); break; } } } catch (_) {}
+    }
+    tray = new Tray(img);
+    if (img.isEmpty()) tray.setTitle('D');
+    tray.setToolTip('DSDiveX · 语音监听中');
+    const menu = Menu.buildFromTemplate([
+      { label: '打开设置…', click: () => openSettingsWindow() },
+      { label: '权限检查…', click: () => openPermissionsWindow(true) },
+      { type: 'separator' },
+      { label: '退出 DSDiveX', click: () => app.quit() },
+    ]);
+    tray.setContextMenu(menu);
+  } catch (e) { console.error('tray create failed', e); }
+}
+
+function openPermissionsWindow(force) {
+  if (permWin && !permWin.isDestroyed()) { try { permWin.show(); permWin.focus(); } catch (_) {} return; }
+  permWin = new BrowserWindow({
+    width: 600, height: 470, resizable: false, minimizable: false, maximizable: false,
+    title: 'DSDiveX · 权限检查',
+    backgroundColor: '#0a1020',
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
+  });
+  permWin.loadFile(path.join(__dirname, 'src', 'permissions.html'));
+  permWin.on('closed', () => { permWin = null; });
+  if (force) console.log('[perms] manual open');
+}
+
+async function getAllPerms() {
+  let screenStatus = 'unknown', micStatus = 'unknown';
+  try { screenStatus = systemPreferences.getMediaAccessStatus('screen'); } catch (_) {}
+  try { micStatus = systemPreferences.getMediaAccessStatus('microphone'); } catch (_) {}
+  let ax = false, sr = false, listen = false;
+  try { const t = await helper.perms(); ax = !!t.ax; sr = !!t.screen; listen = !!t.listen; } catch (_) {}
+  const screen = screenStatus === 'granted' || sr;
+  const mic = micStatus === 'granted';
+  return { screen, ax, listen, mic, all: screen && ax && listen && mic, raw: { screenStatus, micStatus, sr, ax, listen } };
+}
+
+async function requestPerm(which) {
+  try {
+    if (which === 'mic' || which === 'all') { try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {} }
+    if (which !== 'mic') { try { await helper.requestPerms(); } catch (_) {} }
+    if (which === 'screen') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+    if (which === 'ax') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
+    if (which === 'listen') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent');
+    if (which === 'all') {
+      shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+    }
+  } catch (e) { console.error('[perms] request failed', e); }
+  return getAllPerms();
+}
+
+// First launch: request ALL permissions once (screen / accessibility / input monitoring / microphone);
+// if anything is still missing show the guided permissions window.
+async function onboardPermissions() {
+  if (!cfg.permsOnboarded) {
+    try { await helper.requestPerms(); } catch (_) {}
+    try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {}
+  }
+  const p = await getAllPerms();
+  console.log('[perms] status', JSON.stringify(p.raw), 'all=', p.all, 'onboarded=', cfg.permsOnboarded);
+  if (p.all) {
+    if (!cfg.permsOnboarded) saveCfg({ permsOnboarded: true });
+  } else {
+    openPermissionsWindow();
+  }
+  if (process.env.DSD_SHOW_PERMS) openPermissionsWindow(true);
+}
+
+function setupIpc() {
+  ipcMain.handle('cfg:get', () => publicCfg());
+  ipcMain.handle('cfg:save', (_e, patch) => saveCfg(patch));
+  // 顶部指示窗按内容自适应高度（宽度固定 180，顶部位置不变；最小 180 正方形，最高 700）
+  ipcMain.on('indicator:resize', (_e, h) => {
+    if (!indicatorWin || indicatorWin.isDestroyed()) return;
+    const n = Math.round(Number(h));
+    if (!Number.isFinite(n)) return;
+    const nh = Math.max(180, Math.min(700, n));
+    try {
+      const b = indicatorWin.getBounds();
+      if (b.height !== nh) indicatorWin.setBounds({ x: b.x, y: b.y, width: IND, height: nh });
+    } catch (_) {}
+  });
+  ipcMain.handle('hotwords:preview', async (_e, patch) => {
+    const c = Object.assign({}, cfg);
+    if (patch) for (const k of ['hotwordsEnabled', 'hotwordsIncludeApps', 'hotwordsExtra']) {
+      if (Object.prototype.hasOwnProperty.call(patch, k)) c[k] = patch[k];
+    }
+    try {
+      const hw = await collectHotwords(c);
+      return { ok: true, enabled: hw.enabled, limit: hw.limit, count: hw.terms.length, counts: hw.counts, truncated: hw.truncated, terms: hw.terms, contextChars: hw.context.length };
+    } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
+  });
+  ipcMain.handle('runtime:get', () => {
+    const mc = checkLocalModels();
+    return {
+      status: agent ? agent.statusObj : { state: 'idle', message: '待机' },
+      running: agent ? agent.running : false,
+      interjections: agent ? agent.interjections.slice() : [],
+      voice: lastVoiceState,
+      modelsDir: mc.dir,
+      modelsOk: mc.ok,
+      modelPackage: MODEL_PKG_NAME,
+    };
+  });
+  ipcMain.handle('interject', (_e, text) => {
+    if (!agent) return { ok: false, count: 0 };
+    return agent.addInterjection(text);
+  });
+  ipcMain.handle('run:start', async () => {
+    if (!agent) return { ok: false, error: 'not ready' };
+    if (agent.running) return { ok: false, error: '正在运行中' };
+    agent.updateConfig(cfg);
+    agent.run();
+    return { ok: true, started: true };
+  });
+  ipcMain.handle('run:stop', () => { if (agent) agent.stop(); return { ok: true }; });
+  ipcMain.handle('perm:get', async () => {
+    let screenStatus = 'unknown';
+    try { screenStatus = systemPreferences.getMediaAccessStatus('screen'); } catch (_) {}
+    let micStatus = 'unknown';
+    try { micStatus = systemPreferences.getMediaAccessStatus('microphone'); } catch (_) {}
+    let ax = false, sr = false, listen = false;
+    try { const t = await helper.perms(); ax = !!t.ax; sr = !!t.screen; listen = !!t.listen; } catch (_) {}
+    return { screen: screenStatus, ax, capturePreflight: sr, listen, mic: micStatus };
+  });
+  ipcMain.handle('perm:getAll', async () => getAllPerms());
+  ipcMain.handle('perm:request', async (_e, which) => requestPerm(which));
+  ipcMain.handle('perm:closeWin', () => { if (permWin && !permWin.isDestroyed()) permWin.close(); });
+  ipcMain.handle('perm:open', (_e, which) => {
+    let pane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
+    if (which === 'ax') pane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+    if (which === 'mic') pane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone';
+    if (which === 'listen') pane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent';
+    return shell.openExternal(pane);
+  });
+}
+
+app.whenReady().then(async () => {
+  loadCfg();
+  // 软件启动前检测指定位置的独立模型包（userData/models）
+  const mcStart = checkLocalModels();
+  if (mcStart.ok) {
+    console.log(`[models] 启动前检测：已在 ${mcStart.dir} 找到本地语音模型`);
+  } else {
+    console.log('[models] 启动前检测：' + modelMissingMessage(mcStart));
+    if (normAsrProvider(cfg.asrProvider) === 'qwen3mlx') {
+      lastVoiceState = { state: 'error', message: '未找到语音模型包，请解压到 ' + mcStart.dir };
+    }
+  }
+  const excludeOwners = ['Electron', 'dsdivex-mac', 'DSDiveX'];
+
+  helper = new NativeHelper();
+  helper.start();
+  helper.onEvent((ev) => {
+    if (ev && ev.event === 'double_esc') {
+      if (agent && agent.running) {
+        agent.log('检测到双击 Esc，强制终止运行', 'warn');
+        agent.stop();
+      }
+    } else if (ev && ev.event === 'esc_tap_unavailable') {
+      console.error('[main] global Esc tap unavailable (Accessibility permission?)');
+    }
+  });
+
+  agent = new Agent({
+    cfg, helper, logDir: path.join(app.getPath('userData'), 'runs'),
+    excludePid: process.pid, excludeOwners,
+  });
+
+  annotation = new AnnotationWindow({ log: (m) => console.log('[annotation]', m) });
+
+  // 全屏彩虹光边：启动即显示并播放进入动画+音效，整个运行期间一直显示，退出才消失
+  glow = new GlowWindow({ log: (m) => console.log('[glow]', m), onWindowsChanged: ensureDock });
+  glow.create();
+  glow.show();
+
+  agent.on('status', (s) => broadcast('status', s));
+  agent.on('log', (l) => broadcast('log', l));
+  agent.on('interjection', (i) => broadcast('interjection', i));
+  agent.on('step', (d) => broadcast('step', d));
+  agent.on('plan', (d) => broadcast('plan', d));
+  agent.on('annotate', (a) => { if (annotation) annotation.add(a); });
+  agent.on('hud', (t) => { if (annotation) annotation.hud(t); });
+  agent.on('runStart', () => { if (annotation) annotation.clear(); });
+
+  // Voice input: continuous listening at startup; final transcript == user input (goal/interjection)
+  voice = new VoiceService({
+    modelsDir: localModelsDir(),
+    log: (m, level) => { try { if (agent) agent.log(m, level); else console.log(m); } catch (_) {} },
+    onState: (s) => { lastVoiceState = s; broadcast('voice', s); },
+    onFinal: (text, meta) => {
+      const t = String(text || '').trim();
+      if (!t || !agent) return;
+      broadcast('voice', { state: 'listening', lastText: t });
+      if (process.env.DSD_VOICE_DRYRUN) { console.log('[voice] dry-run 识别结果：' + t); return; }
+      try { agent.log(`[语音] ${t}`, 'user'); } catch (_) {}
+      Promise.resolve(agent.submitUserInput(t, { source: 'voice', meta })).catch((e) => console.error('voice submit failed', e));
+    },
+  });
+
+  setupIpc();
+  createIndicatorWindow();
+  createTray();
+  ensureDock();
+
+  onboardPermissions().catch((e) => console.error('[perms] onboard failed', e));
+
+  if (cfg.voiceEnabled !== false && !process.env.DSD_NO_VOICE) {
+    (async () => {
+      try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {}
+      // 启动音播放期间不监听麦克风：把剩余时长交给语音 worker 延后开流，避免录到启动音自我触发
+      const muteMs = glow && glow.soundRemainingMs ? Math.ceil(glow.soundRemainingMs() + 250) : 0;
+      if (muteMs > 0) console.log(`[voice] 启动音播放中，语音监听延后 ${muteMs}ms`);
+      try { startVoice(muteMs); } catch (e) { console.error('voice start failed', e); }
+    })();
+  }
+
+  console.log('[main] ready. userData =', app.getPath('userData'));
+
+  // dev/automation hooks
+  if (process.env.DSD_DIAG) {
+    setTimeout(async () => {
+      try { console.log('[diag] screen perm:', systemPreferences.getMediaAccessStatus('screen')); } catch (e) { console.log('[diag] perm err', e.message); }
+      for (let i = 0; i < 6; i++) {
+        try { const info = await helper.info(process.pid, excludeOwners); console.log('[diag] info:', JSON.stringify(info).slice(0, 700)); } catch (e) { console.log('[diag] info err', e.message); }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      app.quit();
+    }, 1200);
+  }
+  if (process.env.DSD_AUTOSTART) {
+    setTimeout(async () => {
+      if (process.env.DSD_AUTOSTART === 'mock') saveCfg({ mock: true });
+      if (process.env.DSD_TEST_INTERJECT) {
+        setTimeout(() => { agent.addInterjection('测试插话：先检查一下封签再确认'); }, 700);
+      }
+      await agent.run();
+      if (process.env.DSD_EXIT_AFTER) setTimeout(() => app.quit(), 500);
+    }, 1800);
+  }
+}).catch((e) => {
+  try { fsErr.appendFileSync(_errLog, 'WHENREADY ' + ((e && e.stack) || e) + '\n'); } catch (_) {}
+  console.error('startup failed', e);
+});
+
+app.on('window-all-closed', () => {
+  if (!indicatorWin) app.quit();
+});
+app.on('activate', () => { ensureDock(); openSettingsWindow(); });
+app.on('before-quit', () => {
+  try { if (voice) voice.stop(); } catch (_) {}
+  try { if (agent) agent.stop(); } catch (_) {}
+  try { if (annotation) annotation.destroy(); } catch (_) {}
+  try { if (glow) glow.destroy(true); } catch (_) {}
+  try { if (helper) helper.stop(); } catch (_) {}
+  try { if (permWin && !permWin.isDestroyed()) permWin.destroy(); } catch (_) {}
+  try { if (tray) tray.destroy(); } catch (_) {}
+});

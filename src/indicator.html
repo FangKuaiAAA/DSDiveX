@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DSDiveX 运行指示</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: auto; min-height: 100%;
+    background: transparent; overflow: visible; user-select: none; -webkit-user-select: none; pointer-events: none;
+  }
+  * { box-sizing: border-box; }
+  #card {
+    width: 180px; min-height: 180px; height: auto; border-radius: 22px;
+    background: rgba(9, 18, 34, .88); border: 1.5px solid rgba(70, 110, 165, .75);
+    box-shadow: 0 8px 24px rgba(0,0,0,.42); padding: 8px 12px 11px;
+    display: flex; flex-direction: column; gap: 5px;
+    color: #e8eefc; font: 11px/1.45 -apple-system, "PingFang SC", sans-serif;
+  }
+  /* 顶部小圆形图标区（圆形图标，放大到 200%） */
+  .badge { display: flex; justify-content: center; align-items: center; padding: 0 0 2px; }
+  .icon-circle {
+    width: 64px; height: 64px; border-radius: 50%; overflow: hidden;
+    background: #0b1425; box-shadow: 0 2px 10px rgba(0,0,0,.42);
+    display: flex; align-items: center; justify-content: center; flex: none;
+  }
+  .icon-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .top { display: flex; align-items: center; gap: 6px; }  .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; flex: none; }
+  .dot.planning, .dot.resetting { background: #fbbf24; }
+  .dot.running { background: #38bdf8; box-shadow: 0 0 0 3px rgba(56,189,248,.22); }
+  .dot.done { background: #22c55e; }
+  .dot.error { background: #ef4444; }
+  .dot.stopped { background: #94a3b8; }
+  #state { font-weight: 800; font-size: 12px; line-height: 1.25; min-width: 0; }
+  #step { margin-left: auto; color: #38bdf8; font-weight: 700; font-variant-numeric: tabular-nums; font-size: 10px; }
+  #voice { display: flex; align-items: center; gap: 6px; color: #93c5fd; font-size: 10px; min-height: 15px; }
+  #bars { display: inline-flex; align-items: center; gap: 2px; height: 12px; flex: none; }
+  #bars i { display: block; width: 2.5px; border-radius: 2px; background: #38bdf8; height: 4px; opacity: .55; }
+  #voice.speaking #bars i { opacity: 1; animation: bar 0.66s ease-in-out infinite alternate; }
+  #voice.speaking #bars i:nth-child(2) { animation-delay: .12s; }
+  #voice.speaking #bars i:nth-child(3) { animation-delay: .24s; }
+  #voice.speaking #bars i:nth-child(4) { animation-delay: .36s; }
+  #voice.transcribing #bars i { opacity: 1; background: #fbbf24; animation: bar 0.5s ease-in-out infinite alternate; }
+  #voice.transcribing #bars i:nth-child(2) { animation-delay: .1s; }
+  #voice.transcribing #bars i:nth-child(3) { animation-delay: .2s; }
+  #voice.transcribing #bars i:nth-child(4) { animation-delay: .3s; }
+  @keyframes bar { from { height: 3px; } to { height: 11px; } }
+  #voiceText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* 用户说的话：完整显示，不截断、不限行数 */
+  #userBlock {
+    display: none; background: rgba(56,189,248,.10); border: 1px solid rgba(56,189,248,.28);
+    border-radius: 9px; padding: 5px 7px;
+  }
+  #userBlock.on { display: block; }
+  #userLabel { color: #7dd3fc; font-size: 9px; font-weight: 700; letter-spacing: .3px; margin-bottom: 1px; }
+  #userText {
+    color: #e0f2fe; font-size: 11px; font-weight: 600; line-height: 1.45;
+    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
+    max-height: none; overflow: visible;
+  }
+  /* 模型最终输出：完整显示 */
+  #say {
+    display: none; color: #a7f3d0; font-size: 10.5px; font-weight: 700; line-height: 1.45;
+    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
+  }
+  #say.on { display: block; }
+  #msg {
+    color: #8ea5c9; font-size: 10px; overflow: hidden; word-break: break-word;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+  }
+  #flash { height: 13px; font-size: 10px; color: #6ee7b7; font-weight: 700; overflow: hidden; white-space: nowrap; flex: none; }
+</style>
+</head>
+<body>
+<div id="card">
+  <div class="badge">
+    <div class="icon-circle" title="DSDiveX">
+      <img src="../assets/icons/icon-circle.png" alt="DSDiveX">
+    </div>
+  </div>
+  <div class="top"><span class="dot" id="dot"></span><span id="state">待机</span><span id="step">0/0</span></div>
+  <div id="voice"><span id="bars"><i></i><i></i><i></i><i></i></span><span id="voiceText">语音启动中…</span></div>
+  <div id="userBlock"><div id="userLabel">我说</div><div id="userText"></div></div>
+  <div id="say"></div>
+  <div id="msg">说一句话开始，或双击 Esc 停止</div>
+  <div id="flash"></div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const card = $('card');
+  const LABEL = { idle: '待机', resetting: '重置中', planning: '规划中', running: '运行中', done: '待机', stopped: '已停止', error: '出错' };
+  const ACTIVE = ['resetting', 'planning', 'running'];
+  let flashTimer = null;
+  let lastSizeH = 0;
+  let resizeQueued = false;
+  let lastStatus = null;
+  let voiceLoading = true; // 启动后语音模型未就绪前为 true
+  function renderStateLabel() {
+    const st = (lastStatus && lastStatus.state) || 'idle';
+    let label = LABEL[st] || st;
+    if (voiceLoading) {
+      if (st === 'idle' || st === 'done') label = '等待语音模型加载';
+      else if (st === 'running') label += '--等待语音模型加载';
+    }
+    $('state').textContent = label;
+  }
+
+  // 内容变高/变矮时同步窗口高度（保持 180 宽；最小 180 正方形，最高 700）
+  function syncSize() {
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => {
+      resizeQueued = false;
+      const h = Math.ceil(card.getBoundingClientRect().height);
+      const target = Math.max(180, Math.min(700, h));
+      if (Math.abs(target - lastSizeH) < 1) return;
+      lastSizeH = target;
+      if (window.dsapi && typeof window.dsapi.resizeIndicator === 'function') window.dsapi.resizeIndicator(target);
+    });
+  }
+
+  function flash(text, color) {
+    $('flash').textContent = text;
+    $('flash').style.color = color || '#6ee7b7';
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => { $('flash').textContent = ''; }, 2200);
+  }
+  function showUserText(text) {
+    const t = String(text == null ? '' : text).trim();
+    if (!t) return;
+    $('userText').textContent = t;
+    $('userBlock').classList.add('on');
+    syncSize();
+  }
+  function applyStatus(s) {
+    if (!s) return;
+    lastStatus = s;
+    const st = s.state || 'idle';
+    $('dot').className = 'dot ' + (st === 'done' ? 'idle' : st);
+    renderStateLabel();
+    $('step').textContent = (s.step || 0) + '/' + (s.maxSteps || 0);
+    const finalNow = s.finalMessage && !ACTIVE.includes(st);
+    $('say').textContent = finalNow ? s.finalMessage : '';
+    $('say').classList.toggle('on', !!finalNow);
+    // 最终输出已在 #say 完整显示；若 status.message 与 finalMessage 相同则不在 #msg 重复显示
+    const msgDup = finalNow && s.message === s.finalMessage;
+    $('msg').textContent = msgDup ? '' : (s.message || '');
+    $('msg').style.display = (msgDup || !s.message) ? 'none' : '';
+    if (st === 'done') flash('完成', '#6ee7b7');
+    if (st === 'error') flash('出错了', '#fca5a5');
+    if (st === 'stopped') flash('已停止', '#94a3b8');
+    syncSize();
+  }
+  function applyVoice(v) {
+    if (!v) return;
+    voiceLoading = !v || v.state === 'starting';
+    renderStateLabel();
+    const box = $('voice');
+    box.className = '';
+    if (v.state === 'speaking' || v.state === 'transcribing') box.classList.add(v.state);
+    const textMap = {
+      starting: '语音加载中…', listening: '正在监听', speaking: '正在聆听…', transcribing: '转写中…', error: v.message || '语音不可用', off: '语音已关闭'
+    };
+    // 用户说的话完整显示在独立区域；状态行只显示状态，不再截断用户文本
+    if (v.lastText) showUserText(v.lastText);
+    const stText = textMap[v.state] || v.message || '';
+    $('voiceText').textContent = stText;
+    $('voiceText').title = stText;
+    if (v.state === 'speaking') flash('聆听中…', '#38bdf8');
+    if (v.state === 'transcribing') flash('识别中…', '#fbbf24');
+    if (v.state === 'error') flash(v.message || '语音错误', '#fca5a5');
+    syncSize();
+  }
+  window.dsapi.onStatus(applyStatus);
+  window.dsapi.onVoice(applyVoice);
+  (async () => {
+    const rt = await window.dsapi.getRuntime();
+    if (rt && rt.status) applyStatus(rt.status);
+    if (rt && rt.voice) applyVoice(rt.voice);
+    syncSize();
+  })();
+</script>
+</body>
+</html>

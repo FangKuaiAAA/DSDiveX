@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>DSDiveX · 设置</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0a1020; color: #e8eefc; font: 13px/1.6 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+  .wrap { max-width: 930px; margin: 0 auto; padding: 22px 26px 30px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .brand { display: flex; align-items: center; gap: 12px; font-size: 21px; font-weight: 800; letter-spacing: .3px; }
+  .logo { width: 64px; height: 64px; border-radius: 15px; overflow: hidden; background: #0b1425; box-shadow: 0 4px 14px rgba(0,0,0,.38); flex: none; }
+  .logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .sub { color: #8ea5c9; font-size: 12px; font-weight: 500; }
+  .card { background: #101a2e; border: 1px solid #243551; border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 12px; font-size: 14px; font-weight: 700; color: #b9cdec; letter-spacing: .3px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+  .grid .full { grid-column: 1 / -1; }
+  label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #8ea5c9; }
+  input[type=text], input[type=password], input[type=number], textarea, select { background: #0b1425; border: 1px solid #243551; border-radius: 8px; color: #e8eefc; padding: 8px 10px; font: inherit; outline: none; }
+  textarea { width: 100%; min-height: 48px; resize: vertical; line-height: 1.5; }
+  input:focus, textarea:focus, select:focus { border-color: #38bdf8; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button { border: 1px solid #2f4a72; background: #16263f; color: #dce8fa; border-radius: 9px; padding: 9px 16px; font: inherit; font-weight: 700; cursor: pointer; }
+  button:hover { border-color: #4b74ac; }
+  button.primary { background: linear-gradient(180deg,#22c55e,#16a34a); border-color: #86efac; color: #03170d; }
+  button.danger { background: #3b1519; border-color: #7f1d1d; color: #fca5a5; }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .status-bar { display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-radius: 12px; background: #0d1729; border: 1px solid #243551; margin-bottom: 14px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #64748b; flex: none; }
+  .dot.planning, .dot.resetting { background: #fbbf24; }
+  .dot.running { background: #38bdf8; box-shadow: 0 0 0 4px rgba(56,189,248,.18); }
+  .dot.done { background: #22c55e; }
+  .dot.error { background: #ef4444; }
+  #stState { font-weight: 800; min-width: 64px; white-space: nowrap; }
+  #stStep { color: #38bdf8; font-variant-numeric: tabular-nums; font-weight: 700; }
+  #stMsg { color: #9fb4d4; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .perm { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; font-size: 12px; }
+  .ok { color: #6ee7b7; font-weight: 700; }
+  .bad { color: #fca5a5; font-weight: 700; }
+  .hint { color: #7e96b8; font-size: 12px; font-weight: 400; }
+  .chk { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #fbbf24; }
+  .note { font-size: 11.5px; color: #7e96b8; margin-top: 6px; }
+  details.adv { margin-top: 12px; border-top: 1px solid #243551; padding-top: 10px; }
+  details.adv > summary { cursor: pointer; color: #b9cdec; font-weight: 700; font-size: 12px; list-style: none; user-select: none; display: flex; align-items: center; gap: 6px; }
+  details.adv > summary::-webkit-details-marker { display: none; }
+  details.adv > summary::before { content: "▸"; color: #38bdf8; display: inline-block; transition: transform .15s ease; }
+  details.adv[open] > summary::before { transform: rotate(90deg); }
+  details.adv .adv-body { margin-top: 10px; }
+  .about-line { font-size: 12.5px; color: #b9cdec; line-height: 1.8; }
+  pre#log { margin: 0; height: 170px; overflow: auto; background: #080f1c; border: 1px solid #1d2c45; border-radius: 10px; padding: 10px 12px; font: 11.5px/1.6 "SF Mono", Menlo, monospace; color: #a9bcd8; white-space: pre-wrap; word-break: break-all; }
+  .log-user { color: #fbbf24; }
+  .tbl-wrap { max-height: 252px; overflow: auto; border: 1px solid #1d2c45; border-radius: 10px; background: #080f1c; }
+  table.req { width: 100%; border-collapse: collapse; font: 11px/1.5 "SF Mono", Menlo, monospace; color: #a9bcd8; }
+  table.req th { position: sticky; top: 0; background: #0d1729; color: #7f97b9; text-align: left; padding: 5px 6px; font-weight: 700; border-bottom: 1px solid #1d2c45; white-space: nowrap; z-index: 1; }
+  table.req td { padding: 3px 6px; border-bottom: 1px dashed #16243a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 190px; }
+  table.req tr.ok td { color: #6ee7b7; }
+  table.req tr.err td { color: #fca5a5; }
+  table.req tr.end td { color: #fbbf24; }
+  .final { margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: #0c2420; border: 1px solid #1f8f68; color: #a7f3d0; font-weight: 700; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand"><div class="logo"><img src="../assets/icons/icon-square.png" alt="DSDiveX"></div><span>DSDiveX</span></div>
+    <div class="sub">纯鼠标 Agent · 整屏单图 + 坐标刻度 · 行动由模型，文字只在结束时输出一次</div>
+  </header>
+
+  <div class="status-bar">
+    <span class="dot" id="stDot"></span>
+    <span id="stState">待机</span>
+    <span id="stStep">0/0</span>
+    <span id="stMsg">软件启动后自动语音监听：顶部小方块只说/听，双击 Esc 强制停止；设置可从菜单栏 DSDiveX 图标打开</span>
+  </div>
+
+  <div class="card">
+    <h2>模型与端点</h2>
+    <div class="grid">
+      <label class="f full">DeepSeek API Key（仅保存在本机 userData/config.json）
+        <input type="password" id="apiKey" placeholder="sk-..." autocomplete="off">
+      </label>
+      <label class="f">Base URL
+        <input type="text" id="baseUrl" placeholder="https://api.deepseek.com">
+      </label>
+      <label class="f">模型
+        <input type="text" id="model" placeholder="deepseek-flash">
+      </label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>语音识别（ASR）与热词</h2>
+    <div class="grid">
+      <label class="f">识别引擎
+        <select id="asrProvider">
+          <option value="qwen3mlx">本地 Qwen3-ASR-0.6B（MLX，Apple 芯片，默认）</option>
+          <option value="deepseek">云端 DeepSeek ASR（/v1/tools/asr）</option>
+        </select>
+      </label>
+      <label class="f">ASR API Key（仅云端模式，留空沿用上方 DeepSeek API Key）
+        <input type="password" id="asrApiKey" placeholder="留空 = 使用上方 API Key" autocomplete="off">
+      </label>
+      <label class="f full">ASR Base URL（仅云端模式，留空沿用上方 Base URL）
+        <input type="text" id="asrBaseUrl" placeholder="https://api.deepseek.com">
+      </label>
+    </div>
+    <div class="note">本地 Qwen3-ASR（MLX）：Silero VAD 切句 → MLX 加速转写（qwen3-asr-mlx，约 1.5GB）；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。</div>
+    <div class="note" id="modelsNote">独立模型包位置：~/Documents/DSDiveXMODLE/models（将 DSDiveX-models-v0.1.0-macos-arm64.zip 解压到 ~/Documents/DSDiveXMODLE/；软件启动前自动检测该位置）</div>
+    <div style="margin-top:12px;border-top:1px solid #243551;padding-top:10px">
+      <div class="row">
+        <label class="chk"><input type="checkbox" id="hotwordsEnabled"> 启用热词上下文（本地 Qwen3-ASR，上限 180）</label>
+        <label class="chk"><input type="checkbox" id="hotwordsIncludeApps"> 自动加入本机已安装 App 名称</label>
+        <button id="previewHotBtn" class="ghost" style="padding:4px 12px;font-size:12px">刷新热词预览</button>
+        <span id="hotwordsStat" class="hint">热词 —/180</span>
+      </div>
+      <label class="f" style="margin-top:8px">附加热词（开发者 / 网站 / 系统操作词等，逗号或换行分隔；优先级低于本机 App 与内置词，超出 180 会截断）
+        <textarea id="hotwordsExtra" rows="2" placeholder="例如：GitHub, VS Code, React, 飞书, 聚焦搜索"></textarea>
+      </label>
+      <div id="hotwordsPreview" class="note" style="max-height:86px;overflow:auto;background:#0b1425;border:1px solid #243551;border-radius:8px;padding:8px 10px;margin-top:8px;color:#a9bcd8"></div>
+      <div class="note">热词作为 Qwen3-ASR 的 system 上下文传入，用于偏向 GitHub / VS Code / 本机 App 名等专有名词的写法；保存后若引擎或热词设置变化会自动重启语音进程。</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>任务指令与结束</h2>
+    <label class="f">默认指令（备用默认任务；平时语音输入会作为新的目标或插话）
+      <textarea id="taskPrompt" rows="2" placeholder="例如：打开备忘录并新建一条笔记；或：把 Safari 窗口移到屏幕右侧。留空则使用通用指令。"></textarea>
+    </label>
+    <div class="note">不再自动打开/重置任何内置网页。请先把要操作的界面放到屏幕上，模型按你的指令、截图与默认上下文（App 列表 / 运行中 App / 窗口 / 焦点控件树）操作；每次回复最多 3 个工具并行；目标达成输出 done 结语，无法继续输出 fail 原因，单步不输出给用户的文字，仅在任务结束时输出一次最终消息。同一操作最多重复 2 次。</div>
+  </div>
+
+  <div class="card">
+    <h2>运行参数</h2>
+    <div class="grid" style="grid-template-columns:repeat(3,1fr)">
+      <label class="f">最大步数<input type="number" id="maxSteps" min="3" max="80"></label>
+      <label class="f">历史滑动窗口条数
+        <input type="number" id="historyLimit" min="4" max="80">
+      </label>
+      <label class="f">执行 max_tokens<input type="number" id="maxTokens" min="8" max="256"></label>
+      <label class="f">规划 max_tokens<input type="number" id="planMaxTokens" min="128" max="4096"></label>
+      <label class="f">temperature<input type="number" id="temperature" step="0.1" min="0" max="1"></label>
+    </div>
+    <div class="note">每步请求 = 固定规则 + 目标与全部插话 + 计划 + 历史操作记录（滑动窗口，默认 24 条，超出舍弃并标注更早条数）+ 当前环境（App 列表 / 运行中 App / 窗口 / 焦点 AX 树）+ 鼠标坐标 + 上次结果 + 带刻度整屏截图；完整日志写入 userData/runs。</div>
+    <details class="adv" id="advBox">
+      <summary>高级选项</summary>
+      <div class="adv-body">
+        <div class="grid" style="grid-template-columns:repeat(2,1fr)">
+          <label class="f">截图延迟（毫秒；每张截图前统一等待）
+            <input type="number" id="settleMs" min="0" max="1000" step="10">
+            <span class="hint">推荐值（当前）：100ms（范围 0–1000ms）。调低可能截到界面动画中间帧，调高会增加每步耗时。</span>
+          </label>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <div class="row" style="margin-bottom:14px">
+    <button id="saveBtn">保存设置</button>
+  </div>
+
+  <div class="card">
+    <h2>请求调用情况 <span id="reqMeta" class="hint" style="float:right;font-weight:400">等待开始</span></h2>
+    <div class="tbl-wrap">
+      <table class="req">
+        <thead><tr><th>#</th><th>输出</th><th>结果</th><th>TTFT</th><th>到动作</th><th>请求总</th><th>抓屏</th><th>执行</th><th>tokens(p/c)</th></tr></thead>
+        <tbody id="reqBody"></tbody>
+      </table>
+    </div>
+    <div id="finalReply" class="final" style="display:none"></div>
+  </div>
+
+  <div class="card">
+    <h2>系统权限 <button id="refreshPermBtn" class="ghost" style="float:right;padding:2px 10px;font-size:11px">重新检测</button></h2>
+    <div class="perm"><span>屏幕录制（抓屏）</span><span><span id="permScreen">点“重新检测”查看</span> <button id="openScreenPerm" class="ghost" style="padding:3px 10px;font-size:11px">打开设置</button></span></div>
+    <div class="perm"><span>辅助功能（CGEvent 鼠标/键盘/AX）</span><span><span id="permAx">点“重新检测”查看</span> <button id="openAxPerm" class="ghost" style="padding:3px 10px;font-size:11px">打开设置</button></span></div>
+    <div class="perm"><span>输入监控（全局按键/双击 Esc）</span><span><span id="permListen">点“重新检测”查看</span> <button id="openListenPerm" class="ghost" style="padding:3px 10px;font-size:11px">打开设置</button></span></div>
+    <div class="perm"><span>麦克风（持续语音监听）</span><span><span id="permMic">点“重新检测”查看</span> <button id="openMicPerm" class="ghost" style="padding:3px 10px;font-size:11px">授权/设置</button></span></div>
+    <div class="note">首次启动会一次性申请以上全部权限并弹出权限检查窗；之后可从菜单栏 DSDiveX 图标 →「权限检查…」重新查看。打包版在系统设置里显示为 DSDiveX（npm start 开发运行时为 Electron）。</div>
+  </div>
+
+  <div class="card">
+    <h2>运行日志</h2>
+    <pre id="log"></pre>
+  </div>
+
+  <div class="card">
+    <h2>关于</h2>
+    <div class="about-line">软件开发者：FangKuaiAAA（bilibili-方x盒），个人和 WorkBuddy 完成。</div>
+    <div class="about-line">版本 0.1.0</div>
+  </div>
+</div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const num = (id) => Number($(id).value);
+  const FIELD_IDS = ['apiKey','baseUrl','model','asrProvider','asrApiKey','asrBaseUrl','maxSteps','historyLimit','maxTokens','planMaxTokens','temperature','settleMs'];
+
+  function applyCfg(c) {
+    if (!c) return;
+    for (const k of FIELD_IDS) { if (c[k] != null) $(k).value = c[k]; }
+    $('taskPrompt').value = c.taskPrompt || '';
+    $('hotwordsEnabled').checked = c.hotwordsEnabled !== false;
+    $('hotwordsIncludeApps').checked = c.hotwordsIncludeApps !== false;
+    $('hotwordsExtra').value = c.hotwordsExtra || '';
+    refreshHotwordsPreview();
+  }
+  function collect() {
+    return {
+      apiKey: $('apiKey').value.trim(), baseUrl: $('baseUrl').value.trim(), model: $('model').value.trim() || 'deepseek-flash',
+      asrProvider: $('asrProvider').value, asrApiKey: $('asrApiKey').value.trim(), asrBaseUrl: $('asrBaseUrl').value.trim(),
+      hotwordsEnabled: $('hotwordsEnabled').checked, hotwordsIncludeApps: $('hotwordsIncludeApps').checked,
+      hotwordsExtra: $('hotwordsExtra').value.trim(),
+      taskPrompt: $('taskPrompt').value.trim(),
+      maxSteps: num('maxSteps'), historyLimit: num('historyLimit'), settleMs: num('settleMs'),
+      maxTokens: num('maxTokens'), planMaxTokens: num('planMaxTokens'), temperature: num('temperature'),
+    };
+  }
+
+  let hotPreviewTimer = null;
+  async function refreshHotwordsPreview() {
+    const patch = {
+      hotwordsEnabled: $('hotwordsEnabled').checked,
+      hotwordsIncludeApps: $('hotwordsIncludeApps').checked,
+      hotwordsExtra: $('hotwordsExtra').value,
+    };
+    try {
+      const r = await window.dsapi.previewHotwords(patch);
+      if (!r || !r.ok) { $('hotwordsStat').textContent = '热词预览失败'; return; }
+      if (!r.enabled) {
+        $('hotwordsStat').textContent = '热词已关闭 → 0/' + r.limit;
+        $('hotwordsPreview').textContent = '（未启用热词上下文；仍会在每次识别时带上原始音频）';
+        return;
+      }
+      $('hotwordsStat').textContent = `热词 ${r.count}/${r.limit}（App ${r.counts.apps} · 内置 ${r.counts.dev + r.counts.sys} · 附加 ${r.counts.extra}）` + (r.truncated ? ` · 已截断 ${r.truncated}` : '');
+      $('hotwordsPreview').textContent = r.terms.join('、');
+    } catch (e) { $('hotwordsStat').textContent = '热词预览失败'; }
+  }
+  function scheduleHotPreview() { if (hotPreviewTimer) clearTimeout(hotPreviewTimer); hotPreviewTimer = setTimeout(refreshHotwordsPreview, 250); }
+  $('hotwordsEnabled').onchange = refreshHotwordsPreview;
+  $('hotwordsIncludeApps').onchange = refreshHotwordsPreview;
+  $('hotwordsExtra').oninput = scheduleHotPreview;
+  $('previewHotBtn').onclick = refreshHotwordsPreview;
+
+  const STATE_LABEL = { idle: '待机', resetting: '重置中', planning: '规划中', running: '运行中', done: '待机', stopped: '已停止', error: '出错' };
+  let lastState = '';
+  let lastStatus = null;
+  let voiceLoading = true; // 启动后语音模型尚未就绪前为 true；语音进入监听/聆听等状态后为 false
+  function renderStateLabel() {
+    if (!lastStatus) return;
+    const st = lastStatus.state || 'idle';
+    let label = STATE_LABEL[st] || st;
+    if (voiceLoading) {
+      if (st === 'idle' || st === 'done') label = '等待语音模型加载';
+      else if (st === 'running') label += '--等待语音模型加载';
+    }
+    $('stState').textContent = label;
+  }
+  function applyStatus(s) {
+    if (!s) return;
+    lastStatus = s;
+    const st = s.state || 'idle';
+    const prev = lastState;
+    lastState = st;
+    $('stDot').className = 'dot ' + (st === 'done' ? 'idle' : st);
+    renderStateLabel();
+    $('stStep').textContent = (s.step || 0) + '/' + (s.maxSteps || 0);
+    const running = st === 'running' || st === 'planning' || st === 'resetting';
+    const finalShown = s.finalMessage && !running;
+    $('stMsg').textContent = (finalShown && s.message === s.finalMessage) ? '' : (s.message || '');
+    if (st === 'resetting' && prev !== 'resetting') {
+      buildReqRows(s.maxSteps || 25);
+      $('reqMeta').textContent = '准备请求…';
+      $('finalReply').style.display = 'none';
+      $('finalReply').textContent = '';
+    }
+    if (st === 'running') { $('finalReply').style.display = 'none'; }
+    if (s.finalMessage && !running) {
+      $('finalReply').style.display = 'block';
+      $('finalReply').textContent = '最终输出：' + s.finalMessage;
+    }
+  }
+  // 语音模型加载状态（starting/未就绪 → 空闲时显示“等待语音模型加载”，运行中追加“--等待语音模型加载”）
+  function applyVoiceEvent(v) {
+    if (!v) return;
+    voiceLoading = v.state === 'starting';
+    renderStateLabel();
+  }
+  window.dsapi.onVoice(applyVoiceEvent);
+
+  function addLog(l) {
+    if (!l) return;
+    const el = document.createElement('div');
+    if (l.level === 'user') el.className = 'log-user';
+    if (l.level === 'error') el.style.color = '#fca5a5';
+    if (l.level === 'success') el.style.color = '#6ee7b7';
+    el.textContent = l.msg;
+    const pre = $('log');
+    pre.appendChild(el);
+    while (pre.children.length > 300) pre.removeChild(pre.firstChild);
+    pre.scrollTop = pre.scrollHeight;
+  }
+
+  // ----- 25 request-call table -----
+  function buildReqRows(n) {
+    const body = $('reqBody');
+    body.innerHTML = '';
+    for (let i = 1; i <= n; i++) {
+      const tr = document.createElement('tr');
+      tr.id = 'req-' + i;
+      tr.innerHTML = '<td>' + i + '</td><td>—</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
+      body.appendChild(tr);
+    }
+  }
+  function fmt(v, d) { return (v == null) ? '—' : Number(v).toFixed(d == null ? 3 : d); }
+  function updateReqRow(s) {
+    if (!s || !s.step) return;
+    const tr = $('req-' + s.step);
+    if (!tr) return;
+    tr.className = s.status === 'done' ? 'ok' : (s.status === 'error' ? 'err' : ((s.status === 'fail' || s.status === 'stopped') ? 'end' : ''));
+    const cells = tr.children;
+    cells[1].textContent = s.action || (s.status === 'done' ? 'done' : (s.status === 'fail' ? 'fail' : (s.status === 'error' ? 'error' : '—')));
+    cells[2].textContent = s.result || '';
+    cells[2].title = s.result || '';
+    cells[3].textContent = s.ttft_s != null ? fmt(s.ttft_s, 2) + 's' : '—';
+    cells[4].textContent = s.tt_action_s != null ? fmt(s.tt_action_s, 2) + 's' : '—';
+    cells[5].textContent = s.request_total_s != null ? fmt(s.request_total_s, 2) + 's' : '—';
+    cells[6].textContent = s.capture_s != null ? Math.round(s.capture_s * 1000) + 'ms' : '—';
+    cells[7].textContent = s.act_exec_s != null ? Math.round(s.act_exec_s * 1000) + 'ms' : '—';
+    cells[8].textContent = (s.prompt_tokens != null ? s.prompt_tokens : '—') + ' / ' + (s.completion_tokens != null ? s.completion_tokens : '—');
+    const wrap = document.querySelector('.tbl-wrap');
+    if (wrap) wrap.scrollTop = wrap.scrollHeight;
+  }
+
+  async function refreshPerm() {
+    try {
+      const p = await window.dsapi.getPermissions();
+      const setp = (id, ok, extra) => { const el = $(id); if (!el) return; if (ok) { el.textContent = '已授权'; el.className = 'ok'; } else { el.textContent = '未授权' + (extra ? '（' + extra + '）' : ''); el.className = 'bad'; } };
+      setp('permScreen', p.screen === 'granted' || p.capturePreflight, p.screen);
+      setp('permAx', p.ax);
+      setp('permListen', p.listen);
+      setp('permMic', p.mic === 'granted', p.mic);
+    } catch (e) {
+      $('permScreen').textContent = '检测失败'; $('permScreen').className = 'bad';
+    }
+  }
+
+  $('saveBtn').onclick = async () => {
+    await window.dsapi.saveConfig(collect());
+    addLog({ msg: '[ui] 设置已保存', level: 'info' });
+    refreshPerm();
+  };
+  $('openScreenPerm').onclick = () => window.dsapi.openPermission('screen');
+  $('openAxPerm').onclick = () => window.dsapi.openPermission('ax');
+  $('openListenPerm').onclick = () => window.dsapi.openPermission('listen');
+  $('openMicPerm').onclick = () => window.dsapi.requestPermission('mic');
+  $('refreshPermBtn').onclick = () => refreshPerm();
+
+  window.dsapi.onStatus(applyStatus);
+  window.dsapi.onLog(addLog);
+  window.dsapi.onConfig(applyCfg);
+  window.dsapi.onStep(updateReqRow);
+  window.dsapi.onPlan((p) => {
+    if (!p) return;
+    $('reqMeta').textContent = '规划(无思考) ' + Number(p.latency_s || 0).toFixed(2) + 's';
+  });
+  window.dsapi.onInterjection((i) => addLog({ msg: '[插话] ' + i.text + '（第 ' + i.atStep + ' 步插入，累计 ' + i.count + ' 条）', level: 'user' }));
+
+  (async () => {
+    applyCfg(await window.dsapi.getConfig());
+    buildReqRows(num('maxSteps') || 50);
+    const rt = await window.dsapi.getRuntime();
+    if (rt) {
+      applyStatus(rt.status);
+      if (rt.voice) applyVoiceEvent(rt.voice);
+      const note = $('modelsNote');
+      if (note && rt.modelsDir) {
+        const rootDir = rt.modelsDir.replace(/[\\/]models[\\/]?$/, '');
+        note.textContent = rt.modelsOk
+          ? `独立模型包位置：${rt.modelsDir}（已检测到模型；每次启动前自动检测）`
+          : `独立模型包位置：${rt.modelsDir}（未检测到模型：请将 ${rt.modelPackage || 'DSDiveX-models-v0.1.0-macos-arm64.zip'} 解压到 ${rootDir}/，每次启动前自动检测）`;
+        note.style.color = rt.modelsOk ? '#7e96b8' : '#fbbf24';
+      }
+    }
+  })();
+</script>
+</body>
+</html>
