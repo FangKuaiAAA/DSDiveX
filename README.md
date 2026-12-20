@@ -418,3 +418,9 @@ Python 运行时查找顺序：`DSD_VOICE_PYTHON` → 打包内嵌 `Contents/Res
 ---
 
 **开发者**：FangKuaiAAA（bilibili-方x盒）
+
+---
+
+## 许可证
+
+本项目采用 [GNU GPL v3.0](LICENSE) 开源许可证。
