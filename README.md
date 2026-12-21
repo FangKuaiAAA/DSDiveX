@@ -1,6 +1,15 @@
 <h1 align="center">DSDiveX</h1>
 
-<img src="assets/icons/app-icon-512.png" width="220" alt="DSDiveX 图标">
+<p align="center">
+  <img src="https://img.shields.io/badge/version-v0.1.0-blue?style=for-the-badge" alt="version">
+  <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
+  <img src="https://img.shields.io/badge/macOS-arm64-1f1f1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-orange?style=for-the-badge" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Electron-38-black?style=for-the-badge&logo=electron&logoColor=white" alt="Electron">
+  <img src="https://img.shields.io/badge/LLM-DeepSeek-blueviolet?style=for-the-badge" alt="DeepSeek">
+</p>
+
+<img src="assets/icons/app-icon-512.png" width="110" alt="DSDiveX 图标">
 
 # 开源SkyDive替代中电脑操作速度最快的---没有之一！！！
 ## GUI 电脑操作Agent：用**持续的快速无思考 LLM 轮次 + 截图**代替流式视频输入，让模型像人一样看着屏幕操作 macOS。
