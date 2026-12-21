@@ -1,4 +1,4 @@
-# DSDiveX
+<h1 align="center">DSDiveX</h1>
 
 <img src="assets/icons/app-icon-512.png" width="220" alt="DSDiveX 图标">
 
