@@ -452,6 +452,77 @@ Python 运行时查找顺序：`DSD_VOICE_PYTHON` → 打包内嵌 `Contents/Res
 
 ---
 
+## 15. 快速开始
+
+面向只想**直接用起来**的用户（macOS Apple Silicon / arm64）。
+
+### 15.1 准备
+
+1. **一个 DeepSeek API Key**：主 Agent 用它驱动电脑操作。到 [DeepSeek 开放平台](https://platform.deepseek.com/) 申请，填到设置页的 `apiKey`。
+2. **语音模型包**（可选，但默认语音监听需要）：下载 `DSDiveX-models-v0.1.0-macos-arm64.zip`，解压到 `~/Documents/DSDiveXMODLE/`：
+
+   ```bash
+   mkdir -p "$HOME/Documents/DSDiveXMODLE"
+   unzip -q DSDiveX-models-v0.1.0-macos-arm64.zip -d "$HOME/Documents/DSDiveXMODLE"
+   # 解压后应有：~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16/ 与 .../models/silero_vad.onnx
+   ```
+
+   > 不想用本地语音？可在设置里把 `asrProvider` 切成 `deepseek`（云端 ASR），或把 `voiceEnabled` 关掉——但那样就没法用语音下指令，只能靠设置页里手动触发。
+
+3. **首次运行的四项系统权限**：屏幕录制、辅助功能、输入监控、麦克风。首次启动会引导授权，缺任一都会弹引导窗。
+
+### 15.2 运行
+
+- 直接打开打包好的 `DSDiveX.app`（首次打开若被 Gatekeeper 拦，右键 → 打开，或 `xattr -cr DSDiveX.app`）。
+- 打开**设置**页（菜单栏托盘图标 → 打开设置），填入 DeepSeek API Key 与模型（默认 `deepseek-flash`），确认语音状态显示为监听中。
+- 对着麦克风说一句话即可下指令，例如「帮我去 GitHub 搜一下 DSDiveX」；运行中想接管，**双击 `Esc`** 立即停止。
+
+> 没有「开始 / 终止」按钮——运行完全由语音触发，停止靠双击 `Esc`。设置页可预览热词、查看请求调用情况与运行日志。
+
+---
+
+## 16. 源码运行
+
+面向想**改代码 / 自己打包**的开发者。前置：macOS Apple Silicon、Node.js + npm、Swift（Xcode 命令行工具）、Python 3.12。
+
+### 16.1 安装依赖
+
+```bash
+cd mac
+npm install                       # 安装 Electron 38.8.6
+
+# 编译原生 helper（改了 native/helper.swift 后必须重编）
+swiftc -O native/helper.swift -o native/helper
+
+# 准备 Python 语音环境（用 Python 3.12）
+python3.12 -m venv .venv
+. .venv/bin/activate
+pip install numpy onnxruntime sounddevice mlx qwen3-asr-mlx
+```
+
+> 语音 worker 依赖 `numpy` / `onnxruntime` / `sounddevice`，本地识别引擎用 `mlx` + `qwen3_asr_mlx`。若只想跑云端 ASR（`asrProvider: deepseek`），可省略 `mlx` / `qwen3-asr-mlx`。
+
+### 16.2 放模型并启动
+
+把独立模型包解压到 `~/Documents/DSDiveXMODLE/`（见 §15.1 第 2 步），然后：
+
+```bash
+npm start                         # = electron .
+```
+
+启动后流程与打包版一致：引导授权 → 填 API Key → 说话下指令。配置写在 `~/Library/Application Support/dsdivex-mac/config.json`，日志在同级 `runs/`。
+
+### 16.3 打包分发
+
+```bash
+./scripts/package_mac.sh          # 打包 DSDiveX.app（内嵌 Python 运行时，不含模型，约 759MB）
+./scripts/package_models_mac.sh   # 打包独立模型包（约 1.2GB，附 .sha256）
+```
+
+打包脚本会自动对 App 做 ad-hoc 签名（`com.dsdivex.mac`）；未公证，其他机器首次打开会被 Gatekeeper 拦。日常改代码后不想整体重打包，可把变更 `cp` 进 `dist/DSDiveX.app/Contents/Resources/app/` 对应路径再重签名，细节见 §12。
+
+---
+
 ## 许可证
 
 本项目采用 [GNU GPL v3.0](LICENSE) 开源许可证。
