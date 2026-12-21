@@ -2,6 +2,7 @@
 
 <img src="assets/icons/app-icon-512.png" width="220" alt="DSDiveX 图标">
 
+# 开源SkyDive替代操作最快的---没有之一！！！
 ## GUI 电脑操作Agent：用**持续的快速无思考 LLM 轮次 + 截图**代替流式视频输入，让模型像人一样看着屏幕操作 macOS。
 （也支持语义控件）
 ## 语音常驻监听，说一句话就是自动下指令；双击 `Esc` 随时暂停。
