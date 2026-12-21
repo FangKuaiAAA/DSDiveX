@@ -9,7 +9,9 @@
   <img src="https://img.shields.io/badge/LLM-DeepSeek-blueviolet?style=for-the-badge" alt="DeepSeek">
 </p>
 
-<img src="assets/icons/app-icon-512.png" width="110" alt="DSDiveX 图标">
+<p align="center">
+  <img src="assets/icons/app-icon-512.png" width="110" alt="DSDiveX 图标">
+</p>
 
 # 开源SkyDive替代中电脑操作速度最快的---没有之一！！！
 ## GUI 电脑操作Agent：用**持续的快速无思考 LLM 轮次 + 截图**代替流式视频输入，让模型像人一样看着屏幕操作 macOS。
