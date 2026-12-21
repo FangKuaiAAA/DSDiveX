@@ -39,7 +39,13 @@
 - 平台：macOS（Apple Silicon / arm64），Electron 38 + Swift 原生 helper + Python 语音 worker
 （暂时仅支持这些，只是暂时）
 ---
-
+友链---- Linux DO社区
+https://linux.do
+其实本来只想做个速度实验的
+项目是从我发的一篇试验帖子爆火开始的…
+https://linux.do/t/topic/3386594
+可能是很多人期待我把ta做出来--给了我动力！
+---
 ## 核心优势
 
 ### ⚡ 速度：两次操作之间最快 0.889s遥遥领先
