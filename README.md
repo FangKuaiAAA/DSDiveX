@@ -13,6 +13,8 @@
   <img src="assets/icons/app-icon-512.png" width="110" alt="DSDiveX 图标">
 </p>
 
+<p align="center">中文 | <a href="README.en.md">English</a></p>
+
 ## 赋能你的设备，你只需大胆说，大胆想--操作交给它。
 
 ## 你只需要说--说话就是指令，短语就是提示词---你边说它边做————快，快，飞一样快！！
