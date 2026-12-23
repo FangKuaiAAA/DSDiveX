@@ -446,7 +446,7 @@ Python runtime lookup order: `DSD_VOICE_PYTHON` → bundled `Contents/Resources/
 3. **100ms screenshot delay**: uniform `settleMs` of 0.1s with no conditional logic (measured median total screenshot time: 0.224s).
 4. **Fixed 2 context images**: current screenshot + screenshot before the last real action; empty/wait steps don't take an image slot → stable image token count and no prefill bloat.
 5. **Up to 3 tools in flight** (`lib/native.js` id multiplexing), dispatched at once with `Promise.all`.
-6. **Event-driven wait** instead of fixed sleeps: three sequence counters (frames / AX notifications / NSWorkspace), returns as soon as 70ms of stability is observed, max 400ms.
+6. **Event-driven wait**: three sequence counters (frames / AX notifications / NSWorkspace), returns as soon as 70ms of stability is observed, max 400ms (in addition to the 100ms screenshot settle delay).
 
 ### 14.4 Voice-side latency logic
 
