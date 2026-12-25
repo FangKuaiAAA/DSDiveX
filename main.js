@@ -25,6 +25,7 @@ const DEFAULT_CFG = {
   settleMs: 100,
   maxTokens: 192,
   planMaxTokens: 1600,
+  planEnabled: false, // 首次规划调用（额外 1 次带图请求）默认关闭，直接进入执行循环
   temperature: 0,
   mock: false,
   voiceEnabled: true,
@@ -132,6 +133,7 @@ function saveCfg(patch) {
   const t = Number(next.temperature);
   next.temperature = Number.isFinite(t) ? t : 0;
   next.mock = !!next.mock;
+  next.planEnabled = !!next.planEnabled;
   next.voiceEnabled = next.voiceEnabled !== false;
   next.permsOnboarded = !!next.permsOnboarded;
   next.taskPrompt = String(next.taskPrompt == null ? '' : next.taskPrompt).slice(0, 500);
@@ -295,15 +297,29 @@ function openPermissionsWindow(force) {
   if (force) console.log('[perms] manual open');
 }
 
+// AX / input-monitoring status can only be queried by the native helper. If the helper
+// fails to start (e.g. binary built for a newer macOS, see issue #1), report the failure
+// instead of silently pretending the permissions are simply not granted.
+async function helperPerms() {
+  try {
+    const t = await helper.perms();
+    return { ax: !!t.ax, sr: !!t.screen, listen: !!t.listen, error: null };
+  } catch (e) {
+    const msg = String((e && e.message) || e || 'helper unavailable');
+    console.error('[perms] helper query failed:', msg);
+    return { ax: false, sr: false, listen: false, error: msg };
+  }
+}
+
 async function getAllPerms() {
   let screenStatus = 'unknown', micStatus = 'unknown';
   try { screenStatus = systemPreferences.getMediaAccessStatus('screen'); } catch (_) {}
   try { micStatus = systemPreferences.getMediaAccessStatus('microphone'); } catch (_) {}
-  let ax = false, sr = false, listen = false;
-  try { const t = await helper.perms(); ax = !!t.ax; sr = !!t.screen; listen = !!t.listen; } catch (_) {}
+  const hp = await helperPerms();
+  const ax = hp.ax, sr = hp.sr, listen = hp.listen;
   const screen = screenStatus === 'granted' || sr;
   const mic = micStatus === 'granted';
-  return { screen, ax, listen, mic, all: screen && ax && listen && mic, raw: { screenStatus, micStatus, sr, ax, listen } };
+  return { screen, ax, listen, mic, all: screen && ax && listen && mic && !hp.error, helperError: hp.error, raw: { screenStatus, micStatus, sr, ax, listen, helperError: hp.error } };
 }
 
 async function requestPerm(which) {
@@ -390,9 +406,8 @@ function setupIpc() {
     try { screenStatus = systemPreferences.getMediaAccessStatus('screen'); } catch (_) {}
     let micStatus = 'unknown';
     try { micStatus = systemPreferences.getMediaAccessStatus('microphone'); } catch (_) {}
-    let ax = false, sr = false, listen = false;
-    try { const t = await helper.perms(); ax = !!t.ax; sr = !!t.screen; listen = !!t.listen; } catch (_) {}
-    return { screen: screenStatus, ax, capturePreflight: sr, listen, mic: micStatus };
+    const hp = await helperPerms();
+    return { screen: screenStatus, ax: hp.ax, capturePreflight: hp.sr, listen: hp.listen, mic: micStatus, helperError: hp.error };
   });
   ipcMain.handle('perm:getAll', async () => getAllPerms());
   ipcMain.handle('perm:request', async (_e, which) => requestPerm(which));

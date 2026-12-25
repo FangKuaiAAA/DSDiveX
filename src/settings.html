@@ -143,7 +143,8 @@
       <label class="f">规划 max_tokens<input type="number" id="planMaxTokens" min="128" max="4096"></label>
       <label class="f">temperature<input type="number" id="temperature" step="0.1" min="0" max="1"></label>
     </div>
-    <div class="note">每步请求 = 固定规则 + 目标与全部插话 + 计划 + 历史操作记录（滑动窗口，默认 24 条，超出舍弃并标注更早条数）+ 当前环境（App 列表 / 运行中 App / 窗口 / 焦点 AX 树）+ 鼠标坐标 + 上次结果 + 带刻度整屏截图；完整日志写入 userData/runs。</div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="planEnabled"> 首次规划调用（额外一次带截图的请求 + 约 0.4s；默认关闭，直接进入执行循环）</label>
+    <div class="note">每步请求 = 固定规则 + 目标与全部插话 + （可选）计划 + 历史操作记录（滑动窗口，默认 24 条，超出舍弃并标注更早条数）+ 当前环境（App 列表 / 运行中 App / 窗口 / 焦点 AX 树）+ 鼠标坐标 + 上次结果 + 带刻度整屏截图；完整日志写入 userData/runs。</div>
     <details class="adv" id="advBox">
       <summary>高级选项</summary>
       <div class="adv-body">
@@ -203,6 +204,7 @@
     $('taskPrompt').value = c.taskPrompt || '';
     $('hotwordsEnabled').checked = c.hotwordsEnabled !== false;
     $('hotwordsIncludeApps').checked = c.hotwordsIncludeApps !== false;
+    $('planEnabled').checked = !!c.planEnabled;
     $('hotwordsExtra').value = c.hotwordsExtra || '';
     refreshHotwordsPreview();
   }
@@ -215,6 +217,7 @@
       taskPrompt: $('taskPrompt').value.trim(),
       maxSteps: num('maxSteps'), historyLimit: num('historyLimit'), settleMs: num('settleMs'),
       maxTokens: num('maxTokens'), planMaxTokens: num('planMaxTokens'), temperature: num('temperature'),
+      planEnabled: $('planEnabled').checked,
     };
   }
 

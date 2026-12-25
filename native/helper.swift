@@ -8,6 +8,8 @@ import ScreenCaptureKit
 import ImageIO
 import UniformTypeIdentifiers
 import CoreText
+import CoreImage
+import CoreMedia
 
 let emitLock = NSLock()
 func emit(_ obj: [String: Any]) {
@@ -160,6 +162,41 @@ func getShareable() throws -> SCShareableContent {
     return content
 }
 
+// macOS 13 fallback: SCScreenshotManager is macOS 14+, so on 13.x grab a single
+// frame from an SCStream instead (same ScreenCaptureKit filter/config).
+final class OneFrameOutput: NSObject, SCStreamOutput {
+    let queue = DispatchQueue(label: "dsdivex.oneframe")
+    private let sem = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var _image: CGImage?
+    var image: CGImage? { lock.lock(); defer { lock.unlock() }; return _image }
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, _image == nil, let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let ci = CIImage(cvPixelBuffer: pb)
+        let ctx = CIContext(options: nil)
+        guard let cg = ctx.createCGImage(ci, from: ci.extent) else { return }
+        lock.lock(); _image = cg; lock.unlock()
+        sem.signal()
+    }
+    func wait(_ timeout: TimeInterval) -> CGImage? {
+        _ = sem.wait(timeout: .now() + timeout)
+        return image
+    }
+}
+
+func captureImageViaStream(_ filter: SCContentFilter, _ cfg: SCStreamConfiguration) throws -> CGImage {
+    let out = OneFrameOutput()
+    let stream = SCStream(filter: filter, configuration: cfg, delegate: nil)
+    try stream.addStreamOutput(out, type: .screen, sampleHandlerQueue: out.queue)
+    try awaitSync { try await stream.startCapture() }
+    let img = out.wait(2.0)
+    try? awaitSync { try await stream.stopCapture() }
+    guard let img else {
+        throw NSError(domain: "dsdivex", code: 4, userInfo: [NSLocalizedDescriptionKey: "ScreenCaptureKit single-frame capture failed"])
+    }
+    return img
+}
+
 func captureFull() throws -> CGImage {
     let content = try getShareable()
     guard let disp = content.displays.first else {
@@ -185,8 +222,12 @@ func captureFull() throws -> CGImage {
     cfg.showsCursor = true
     cfg.capturesAudio = false
     if #available(macOS 15.0, *) { cfg.captureMicrophone = false }
-    return try awaitSync {
-        try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+    if #available(macOS 14.0, *) {
+        return try awaitSync {
+            try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        }
+    } else {
+        return try captureImageViaStream(filter, cfg)
     }
 }
 

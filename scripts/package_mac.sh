@@ -45,6 +45,10 @@ set_or_add NSMicrophoneUsageDescription "DSDiveX 需要麦克风用于持续语�
 set_or_add NSDocumentsFolderUsageDescription "DSDiveX 需要访问“文档/DSDiveXMODLE”目录以读取用户解压的本地语音模型。"
 set_or_add NSScreenCaptureUsageDescription "DSDiveX 需要截取屏幕画面以定位操作目标，并使用麦克风进行本地语音监听与转写（音频不保存、不上传）。"
 
+# 2.5) compile native helper with min macOS 13.0 so it runs on older systems
+# (never ship a helper built for the SDK's newest minos — issue #1)
+swiftc -O -target arm64-apple-macos13.0 "$ROOT/native/helper.swift" -o "$ROOT/native/helper" >/dev/null
+
 # 3) resources: our app goes in Resources/app (plain dir so native/helper is executable)
 RES="$APP/Contents/Resources"
 rm -f "$RES/default_app.asar" "$RES/electron.icns"

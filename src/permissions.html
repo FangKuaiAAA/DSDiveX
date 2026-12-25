@@ -48,14 +48,19 @@
   async function refresh() {
     let p;
     try { p = await window.dsapi.getAllPermissions(); } catch (e) { return; }
+    const helperErr = p.helperError || (p.raw && p.raw.helperError) || null;
     for (const k of Object.keys(rows)) {
       const el = $(rows[k][0]);
       if (p[k]) { el.textContent = '已授权'; el.className = 'ok'; }
+      else if (helperErr && (k === 'ax' || k === 'listen')) { el.textContent = '检测失败'; el.className = 'bad'; }
       else { el.textContent = '未授权'; el.className = 'bad'; }
     }
     if (p.all) {
       $('hint').textContent = '全部权限已就绪，正在关闭…';
       if (!wasAll) { wasAll = true; setTimeout(() => window.dsapi.closePermissions(), 1200); }
+    } else if (helperErr) {
+      wasAll = false;
+      $('hint').textContent = '权限检测进程（helper）未能运行，辅助功能/输入监控无法检测：' + helperErr;
     } else {
       wasAll = false;
       $('hint').textContent = '还有权限未授权。若系统要求重启应用，请退出并重新打开 DSDiveX。';

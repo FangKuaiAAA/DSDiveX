@@ -86,12 +86,12 @@ Written instructions in the system prompt teach the model how to operate the com
 |---|---|---|---|
 | 1 | **Static text** (identical every step → prefix cache hit) | System rules (coordinate discipline, window/close signals, wait strategy, search strategy, completion criteria…) + tool DSL table + screenshot/coordinate conventions | **~5,181 chars** |
 | 2 | **Images (max 2)** | Image 1 = current screenshot (1024×640 JPEG with 0–1000 ruler + magnified arrow pointer); Image 2 = **screenshot taken right before the last real action** (empty/wait steps look further back; history capacity 20), `detail: 'original'` | 2 images |
-| 3 | **Dynamic text** (changes every step) | Goal + user interjections (all retained, same priority, latest intent wins) + plan (≤7 lines) + app changes (newly opened apps / windows / foreground changes) + rolling action history (last 24 entries / ~3,600 chars) + environment data (installed apps, running apps, on-screen windows, frontmost app, first 75 lines of focused AX tree) + normalized mouse coordinates + last result + warnings | ~5.7k chars |
+| 3 | **Dynamic text** (changes every step) | Goal + user interjections (all retained, same priority, latest intent wins) + optional plan (≤7 lines) + app changes (newly opened apps / windows / foreground changes) + rolling action history (last 24 entries / ~3,600 chars) + environment data (installed apps, running apps, on-screen windows, frontmost app, first 75 lines of focused AX tree) + normalized mouse coordinates + last result + warnings | ~5.7k chars |
 
 - **Parameters**: `thinking: { type: 'disabled' }`, `stream: true`, `max_tokens=192`, `temperature=0`.
 - **Output**: 1–3 lines of tool DSL (one tool per line, up to 3 executed in parallel), with `done` / `fail` on its own final line.
 - Key detail: **the static block goes first**, followed by images and dynamic text. Images change every step, so putting them first invalidates the entire prefix and drops the cache hit rate to zero (verified: `cached_tokens` was always 0 with the old order). Now only the part after the images needs recomputation, yielding ~41% hits.
-- Planning runs once per task with a separate prompt: one screenshot + one instruction → a plan of ≤7 lines, ≤10 characters per line.
+- Planning is **skipped by default** (`planEnabled=false`): saves one screenshot-bearing request (166 samples: median 0.41s, mean 0.45s, max 2.63s) and a duplicate first capture — the first execution round goes straight into the loop. When enabled in settings, planning runs once with a separate prompt: one screenshot + one instruction → a plan of ≤7 lines, ≤10 characters per line.
 
 > **Note on prompt language**: the system prompt, tool receipts, and other text fed into the LLM context are intentionally kept in Chinese and are not translated, so the verified 5,181-character static prefix and benchmark numbers remain exact. The English descriptions in this document explain those rules for international readers.
 
@@ -132,7 +132,7 @@ See [§8 Voice Pipeline](#8-voice-pipeline) and [§14.4 Voice-side latency logic
 Microphone ──VAD endpointing──> Local Qwen3-ASR (MLX) ──text──> Agent
                                                              │
       ┌──────────────────────────────────────────────────────┘
-      │  Plan (once) → Loop { screenshot + context → LLM 1–3 tool lines → parallel execute → event-driven wait }
+      │  Plan (optional, off by default) → Loop { screenshot + context → LLM 1–3 tool lines → parallel execute → event-driven wait }
       ▼
  Swift helper (screen capture / CGEvent mouse & keyboard / AX / windows / Spotlight) ──> Real desktop
 ```
@@ -147,7 +147,7 @@ The model **does not receive a video stream**. Each step sends only the current 
 |---|---|
 | `main.js` | Electron main process: config load/migration, windows (indicator / settings / permissions), tray, IPC, voice lifecycle, agent lifecycle |
 | `preload.js` | Minimal renderer ↔ main bridge (`contextIsolation`) |
-| `lib/agent.js` | **Core**: system rules, tool DSL parsing/execution, screenshot context management, plan/execute LLM calls, run logs |
+| `lib/agent.js` | **Core**: system rules, tool DSL parsing/execution, screenshot context management, optional plan + execute LLM calls, run logs |
 | `lib/native.js` | Long-lived wrapper around the Swift helper (id multiplexing, up to 3 parallel in-flight tools) |
 | `lib/voice.js` | Python voice worker process management + event forwarding + cloud ASR upload |
 | `lib/hotwords.js` | Hotword context assembly (installed apps + developer terms + system terms + user extras, limit 180) |
@@ -179,7 +179,10 @@ Order inside `app.whenReady()`:
 
 ## 4. One Agent Loop (Core)
 
-### 4.1 Planning (once per run)
+### 4.1 Planning (skipped by default, optional)
+
+**No planning call by default** (`planEnabled=false`): the first execution round goes straight into the loop with static rules + screenshot + dynamic text, saving one screenshot-bearing request and a duplicate first capture. Enable it in settings (`planEnabled=true`) to restore the once-per-run plan call described below.
+
 
 `plan()`: one screenshot + one prompt → model outputs an execution plan of **≤7 lines, ≤10 characters per line** (the system prompt is in Chinese; see the note in [§7](#7-key-rules-in-the-system-prompt-execrules)).
 `thinking: { type: 'disabled' }`, `max_tokens` defaults to 1600, non-streaming.
@@ -199,7 +202,7 @@ Each `executionStep()`:
      (Each screenshot stored in history carries an `acted` flag; empty output, pure `wait`, parse failure, and aborts are marked `false`; history capacity 20.)
 4. **Build the prompt**: `buildExecText()` splits into two blocks —
    - **Static text** (`execRules()` system rules + tool table, ~**5,181 chars, byte-for-byte identical on every step**);
-   - **Dynamic text** (goal + user interjections, all retained and same priority with latest intent first + plan + app changes + rolling action history, last 24 entries / ~3,600 chars + environment data + normalized mouse coordinates + last result + warnings).
+   - **Dynamic text** (goal + user interjections, all retained and same priority with latest intent first + optional plan + app changes + rolling action history, last 24 entries / ~3,600 chars + environment data + normalized mouse coordinates + last result + warnings).
 5. **Call the LLM**: `stream: true`, `thinking: disabled`, `max_tokens` defaults to 192, `detail: 'original'`.
    **The fixed request order is `[static text, images..., dynamic text]`** — the static block must come first to hit the prefix cache; images change every step and would invalidate the entire prefix if placed first (`cached_tokens` was constantly 0 with the old order).
 6. **Parse output** with `parseResponse()`: one tool per line, **up to 3 tools**; `done` / `fail` on its own final line.
@@ -345,6 +348,7 @@ Worker emits `final` → `VoiceService.onFinal` → `agent.submitUserInput()`:
 | `historyLimit` | 24 | Action history sliding window size |
 | `settleMs` | 100 | Uniform delay before each screenshot (0–1000ms) |
 | `maxTokens` / `planMaxTokens` | 192 / 1600 | Execution / planning output cap |
+| `planEnabled` | `false` | Run a separate planning call before the first execution round (skipped by default) |
 | `temperature` | 0 | |
 | `voiceEnabled` | true | |
 | `asrProvider` | `qwen3mlx` | Or `deepseek` |
@@ -375,7 +379,7 @@ cd mac
 npm install
 
 # Compile the native helper (required after any change to helper.swift)
-swiftc -O native/helper.swift -o native/helper
+swiftc -O -target arm64-apple-macos13.0 native/helper.swift -o native/helper
 
 # Package the app (embedded Python runtime, no models; ~759MB)
 ./scripts/package_mac.sh
@@ -418,7 +422,7 @@ Python runtime lookup order: `DSD_VOICE_PYTHON` → bundled `Contents/Resources/
 ## 14. Measured Speed (Latest Results)
 
 **Sample**: 5 runs / **50 steps** from the most recent launch (`run-2026-12-20T20-23-12` ~ `run-2026-12-20T20-25-38`; desktop 1710×1112, capture 1024×640, `settleMs=100`).
-**Methodology**: **exclude the first step of each run** (cache warm-up + planning call, not representative of steady state); report **best-case** latency as the target benchmark.
+**Methodology**: **exclude the first step of each run** (cache warm-up, not representative of steady state); report **best-case** latency as the target benchmark.
 
 ### 14.1 Fastest measurements
 
@@ -508,7 +512,7 @@ cd mac
 npm install                       # installs Electron 38.8.6
 
 # Compile the native helper (required after any change to native/helper.swift)
-swiftc -O native/helper.swift -o native/helper
+swiftc -O -target arm64-apple-macos13.0 native/helper.swift -o native/helper
 
 # Set up the Python voice environment (Python 3.12)
 python3.12 -m venv .venv
