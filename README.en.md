@@ -70,8 +70,8 @@ With thinking disabled (`thinking: { type: 'disabled' }`), DeepSeek's time-to-fi
 | Previous action finished → next request sent | 0.186s |
 
 - Best **action → action** latency: **0.889s**, about **19% below** the 1.1s target. Median pure model decision is 0.673s (the higher overall median includes `wait` steps and UI loading).
-- **~41% prefix cache hit rate** (`157,056 / 384,777`, up from 0%): requests are ordered `[static text, images..., dynamic text]`; the 5,181-character static block is identical on every step, and only content after the images is invalidated.
-- Other optimizations: minimal tool DSL capped at `max_tokens=192`, at most 2 context images, up to 3 tools executed in parallel.
+- **~41% prefix cache hit rate** (`157,056 / 384,777`, up from 0%): requests are ordered `[static text, images..., dynamic text]`; the 5,529-character static block is identical on every step, and only content after the images is invalidated.
+- Other optimizations: minimal tool DSL capped at `max_tokens=192`, at most 2 context images, up to 5 tools per round executed sequentially (30ms apart, the same tool may repeat).
 - Full methodology and breakdown: [§14 Measured Speed](#14-measured-speed-latest-results).
 
 #### What goes into a single request? (Prompt structure)
@@ -84,16 +84,16 @@ Written instructions in the system prompt teach the model how to operate the com
 
 | Order | Block | Contents | Size |
 |---|---|---|---|
-| 1 | **Static text** (identical every step → prefix cache hit) | System rules (coordinate discipline, window/close signals, wait strategy, search strategy, completion criteria…) + tool DSL table + screenshot/coordinate conventions | **~5,181 chars** |
+| 1 | **Static text** (identical every step → prefix cache hit) | System rules (coordinate discipline, window/close signals, wait strategy, search strategy, completion criteria…) + tool DSL table + screenshot/coordinate conventions | **~5,529 chars** |
 | 2 | **Images (max 2)** | Image 1 = current screenshot (1024×640 JPEG with 0–1000 ruler + magnified arrow pointer); Image 2 = **screenshot taken right before the last real action** (empty/wait steps look further back; history capacity 20), `detail: 'original'` | 2 images |
 | 3 | **Dynamic text** (changes every step) | Goal + user interjections (all retained, same priority, latest intent wins) + optional plan (≤7 lines) + app changes (newly opened apps / windows / foreground changes) + rolling action history (last 24 entries / ~3,600 chars) + environment data (installed apps, running apps, on-screen windows, frontmost app, first 75 lines of focused AX tree) + normalized mouse coordinates + last result + warnings | ~5.7k chars |
 
 - **Parameters**: `thinking: { type: 'disabled' }`, `stream: true`, `max_tokens=192`, `temperature=0`.
-- **Output**: 1–3 lines of tool DSL (one tool per line, up to 3 executed in parallel), with `done` / `fail` on its own final line.
+- **Output**: 1–5 lines of tool DSL (one tool per line, up to 5; **the same tool may repeat**, e.g. clicking 3 different places; executed **sequentially in line order** with a **30ms** gap, only the last tool waits for UI change), with `done` / `fail` on its own final line.
 - Key detail: **the static block goes first**, followed by images and dynamic text. Images change every step, so putting them first invalidates the entire prefix and drops the cache hit rate to zero (verified: `cached_tokens` was always 0 with the old order). Now only the part after the images needs recomputation, yielding ~41% hits.
 - Planning is **skipped by default** (`planEnabled=false`): saves one screenshot-bearing request (166 samples: median 0.41s, mean 0.45s, max 2.63s) and a duplicate first capture — the first execution round goes straight into the loop. When enabled in settings, planning runs once with a separate prompt: one screenshot + one instruction → a plan of ≤7 lines, ≤10 characters per line.
 
-> **Note on prompt language**: the system prompt, tool receipts, and other text fed into the LLM context are intentionally kept in Chinese and are not translated, so the verified 5,181-character static prefix and benchmark numbers remain exact. The English descriptions in this document explain those rules for international readers.
+> **Note on prompt language**: the system prompt, tool receipts, and other text fed into the LLM context are intentionally kept in Chinese and are not translated, so the verified 5,529-character static prefix and benchmark numbers remain exact. The English descriptions in this document explain those rules for international readers.
 
 ### 🎙️ Voice: local recognition + hotwords, speech becomes commands
 
@@ -132,7 +132,7 @@ See [§8 Voice Pipeline](#8-voice-pipeline) and [§14.4 Voice-side latency logic
 Microphone ──VAD endpointing──> Local Qwen3-ASR (MLX) ──text──> Agent
                                                              │
       ┌──────────────────────────────────────────────────────┘
-      │  Plan (optional, off by default) → Loop { screenshot + context → LLM 1–3 tool lines → parallel execute → event-driven wait }
+      │  Plan (optional, off by default) → Loop { screenshot + context → LLM 1–5 tool lines → sequential execute (30ms apart) → event-driven wait }
       ▼
  Swift helper (screen capture / CGEvent mouse & keyboard / AX / windows / Spotlight) ──> Real desktop
 ```
@@ -148,7 +148,7 @@ The model **does not receive a video stream**. Each step sends only the current 
 | `main.js` | Electron main process: config load/migration, windows (indicator / settings / permissions), tray, IPC, voice lifecycle, agent lifecycle |
 | `preload.js` | Minimal renderer ↔ main bridge (`contextIsolation`) |
 | `lib/agent.js` | **Core**: system rules, tool DSL parsing/execution, screenshot context management, optional plan + execute LLM calls, run logs |
-| `lib/native.js` | Long-lived wrapper around the Swift helper (id multiplexing, up to 3 parallel in-flight tools) |
+| `lib/native.js` | Long-lived wrapper around the Swift helper (id multiplexing allows concurrent in-flight calls; the agent now sends up to 5 per round sequentially, 30ms apart) |
 | `lib/voice.js` | Python voice worker process management + event forwarding + cloud ASR upload |
 | `lib/hotwords.js` | Hotword context assembly (installed apps + developer terms + system terms + user extras, limit 180) |
 | `lib/glowWindow.js` | Full-screen rainbow glow border (click-through, display-change debounced rebuild, startup chime) |
@@ -201,12 +201,12 @@ Each `executionStep()`:
    - Image 2 = **screenshot taken right before the last real action**. If the previous step was an empty/wait-only step, keep walking back until you find the most recent step that actually executed an action.
      (Each screenshot stored in history carries an `acted` flag; empty output, pure `wait`, parse failure, and aborts are marked `false`; history capacity 20.)
 4. **Build the prompt**: `buildExecText()` splits into two blocks —
-   - **Static text** (`execRules()` system rules + tool table, ~**5,181 chars, byte-for-byte identical on every step**);
+   - **Static text** (`execRules()` system rules + tool table, ~**5,529 chars, byte-for-byte identical on every step**);
    - **Dynamic text** (goal + user interjections, all retained and same priority with latest intent first + optional plan + app changes + rolling action history, last 24 entries / ~3,600 chars + environment data + normalized mouse coordinates + last result + warnings).
 5. **Call the LLM**: `stream: true`, `thinking: disabled`, `max_tokens` defaults to 192, `detail: 'original'`.
    **The fixed request order is `[static text, images..., dynamic text]`** — the static block must come first to hit the prefix cache; images change every step and would invalidate the entire prefix if placed first (`cached_tokens` was constantly 0 with the old order).
-6. **Parse output** with `parseResponse()`: one tool per line, **up to 3 tools**; `done` / `fail` on its own final line.
-7. **Execute in parallel** with `Promise.all(tools.map(runTool))`; immediately call `snapshotAfterAction()` when finished.
+6. **Parse output** with `parseResponse()`: one tool per line, **up to 5 tools**; the same tool may repeat (e.g. three `c` lines at different coordinates), but the **same coordinate may only be clicked once per round** (`c/dc/r`; duplicates are dropped as `duplicate_coordinate_click`); `done` / `fail` on its own final line.
+7. **Execute sequentially**: `await runTool()` in line order with `sleep(30ms)` between tools; earlier tools in a batch skip the UI wait (`skipWait`), and **only the last tool carries `WAIT_SPEC`**; immediately call `snapshotAfterAction()` when the batch finishes.
 8. Backfill `acted`, append to history, emit `step`, and decide whether to finish.
 
 ### 4.3 Termination conditions
@@ -440,7 +440,7 @@ Python runtime lookup order: `DSD_VOICE_PYTHON` → bundled `Contents/Resources/
 ### 14.2 Cache hits
 
 - Across these 50 steps: `prompt_cache_hit 157,056 / 384,777 ≈ **40.8%**` (**0% before the optimization**).
-- Per-step hit rate ranged 33%–78% with a median of 36%, roughly matching **the static prefix's share of the full prompt** (5,181 static chars) — only the content after the images is invalidated on each step.
+- Per-step hit rate ranged 33%–78% with a median of 36%, roughly matching **the static prefix's share of the full prompt** (5,529 static chars) — only the content after the images is invalidated on each step.
 - Even the first step hit ~35% because the static prefix is reused across runs.
 
 ### 14.3 Why it's fast (agent side)
@@ -449,7 +449,7 @@ Python runtime lookup order: `DSD_VOICE_PYTHON` → bundled `Contents/Resources/
 2. **Thinking off + tiny outputs**: `thinking: {type:'disabled'}`, `max_tokens=192`, one tool per line → execution starts the moment the stream ends, with no wasted tokens.
 3. **100ms screenshot delay**: uniform `settleMs` of 0.1s with no conditional logic (measured median total screenshot time: 0.224s).
 4. **Fixed 2 context images**: current screenshot + screenshot before the last real action; empty/wait steps don't take an image slot → stable image token count and no prefill bloat.
-5. **Up to 3 tools in flight** (`lib/native.js` id multiplexing), dispatched at once with `Promise.all`.
+5. **Up to 5 tools per round, same tool may repeat**, executed sequentially in line order **30ms apart**; earlier tools skip the UI wait and only the last one gets the wait receipt — so "click field → type → press Enter" can ship in one reply without paying a 400ms wait per step.
 6. **Event-driven wait**: three sequence counters (frames / AX notifications / NSWorkspace), returns as soon as 70ms of stability is observed, max 400ms (in addition to the 100ms screenshot settle delay).
 
 ### 14.4 Voice-side latency logic
