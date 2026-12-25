@@ -523,9 +523,9 @@ func doClick(_ obj: [String: Any]) -> [String: Any] {
             if i < clicks { usleep(50000) }
         }
     } else {
-        postMouse(.rightMouseDown, pt, .right)
-        usleep(12000)
-        postMouse(.rightMouseUp, pt, .right)
+        postMouse(.rightMouseDown, pt, .right, clickState: 1)
+        usleep(15000)
+        postMouse(.rightMouseUp, pt, .right, clickState: 1)
     }
     usleep(1500)
     return ["ok": true, "trusted": AXIsProcessTrusted(), "clicks": button == 1 ? max(1, min(3, Int(num(obj, "clicks", 1)))) : 1]
