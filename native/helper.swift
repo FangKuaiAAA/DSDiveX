@@ -622,6 +622,23 @@ func installedApps() -> [[String: String]] {
             list.append(["name": name, "alias": base, "bundle": bid, "path": raw.path])
         }
     }
+    // Finder 位于 /System/Library/CoreServices/Finder.app，不在上面扫描的 App 目录里；单独补上，
+    // 让「访达」进入已安装 App 列表（热词与 Agent 环境都能看到它）。
+    let finderURL = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app").resolvingSymlinksInPath()
+    if fm.fileExists(atPath: finderURL.path) {
+        var name = "访达"
+        var bid = "com.apple.finder"
+        if let b = Bundle(url: finderURL) { bid = b.bundleIdentifier ?? bid }
+        let loc = localizedAppName(finderURL, "Finder")
+        if !loc.isEmpty { name = loc }
+        if name == "Finder" && Locale.preferredLanguages.first?.hasPrefix("zh") == true { name = "访达" }
+        if name.hasSuffix(".app") { name = String(name.dropLast(4)) }
+        let key = bid.lowercased()
+        if !seen.contains(key) {
+            seen.insert(key)
+            list.append(["name": name, "alias": "Finder", "bundle": bid, "path": finderURL.path])
+        }
+    }
     list.sort { ($0["name"] ?? "").localizedCaseInsensitiveCompare($1["name"] ?? "") == .orderedAscending }
     installedAppsCache = list
     return list
