@@ -1,7 +1,7 @@
 <h1 align="center">DSDiveX</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.2.2-blue?style=for-the-badge" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.3.0-blue?style=for-the-badge" alt="version">
   <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/macOS-arm64-1f1f1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-orange?style=for-the-badge" alt="Apple Silicon">
@@ -44,7 +44,7 @@ An open-source alternative to SKYDIVE
 
  **Built on DeepSeek LLM calls with thinking disabled, which respond extremely fast.**
  
-- Version: `0.2.0`
+- Version: `0.3.0`
 - Platform: macOS (Apple Silicon / arm64), Electron 38 + Swift native helper + Python voice worker
 (Only these for now — just for now)
 - Honest note: this project has just reached its third version and some features may still be rough -- I will keep optimizing speed, improving the UI, adding Windows support, multilingual support……… plus more modes and features. I hope it has a bright long-term future!
@@ -583,7 +583,7 @@ The packaging script ad-hoc signs the app (`com.dsdivex.mac`); it is not notariz
 
 **Docs & release**
 - Added `docs/SYSTEM_PROMPT.md` (auto-generated full static+dynamic prompt snapshot) and `docs/WINDOWS-PORT.md` (Windows port prep: helper command → Win API mapping, ONNX voice plan, packaging, milestones and risks).
-- Version bumped to **0.2.2**: `package.json` / `package-lock.json`, Settings "About", `scripts/package_mac.sh`, `dist` `Info.plist`, README badges (model bundle keeps its `v0.1.0` name).
+- Version bumped to **0.3.0**: `package.json` / `package-lock.json`, Settings "About", `scripts/package_mac.sh`, `dist` `Info.plist`, README badges (model bundle keeps its `v0.1.0` name).
 - `dist/DSDiveX.app` re-signed, `dist/DSDiveX.dmg` (299MB) rebuilt; README char counts synced with the prompt.
 
 ---

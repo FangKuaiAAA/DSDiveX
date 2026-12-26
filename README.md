@@ -1,7 +1,7 @@
 <h1 align="center">DSDiveX</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.2.2-blue?style=for-the-badge" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.3.0-blue?style=for-the-badge" alt="version">
   <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/macOS-arm64-1f1f1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-orange?style=for-the-badge" alt="Apple Silicon">
@@ -44,7 +44,7 @@ SKYDIVE开源替代
 
  **利用 DeepSeek 的 LLM 调用关闭思考后响应极快的优势构建。**
  
-- 版本：`0.2.0`
+- 版本：`0.3.0`
 - 平台：macOS（Apple Silicon / arm64），Electron 38 + Swift 原生 helper + Python 语音 worker
 （暂时仅支持这些，只是暂时）
 - 诚实说明：此项目目前刚做出第三个版本，可能部分功能还未完善--我将继续优化速度，改善UI界面，适配Windows，多语言支持………还有更多的模式，更多的功能，我希望ta将来有长远的发展前景！
@@ -583,7 +583,7 @@ npm start                         # = electron .
 
 **文档与发行**
 - 新增 `docs/SYSTEM_PROMPT.md`（静态+动态完整提示词自动快照）与 `docs/WINDOWS-PORT.md`（Windows 适配准备：helper 命令→Win API 对照、语音 ONNX 方案、打包、里程碑与风险）。
-- 版本升至 **0.2.2**：`package.json` / `package-lock.json`、设置页「关于」、`scripts/package_mac.sh`、`dist` 的 `Info.plist`、README 徽章（模型包保持 `v0.1.0` 命名）。
+- 版本升至 **0.3.0**：`package.json` / `package-lock.json`、设置页「关于」、`scripts/package_mac.sh`、`dist` 的 `Info.plist`、README 徽章（模型包保持 `v0.1.0` 命名）。
 - `dist/DSDiveX.app` 重签、`dist/DSDiveX.dmg`（299MB）重建；README 字符数随提示词同步。
 
 ---
