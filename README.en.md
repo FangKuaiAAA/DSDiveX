@@ -70,7 +70,7 @@ With thinking disabled (`thinking: { type: 'disabled' }`), DeepSeek's time-to-fi
 | Previous action finished → next request sent | 0.186s |
 
 - Best **action → action** latency: **0.889s**, about **19% below** the 1.1s target. Median pure model decision is 0.673s (the higher overall median includes `wait` steps and UI loading).
-- **~41% prefix cache hit rate** (`157,056 / 384,777`, up from 0%): requests are ordered `[static text, images..., dynamic text]`; the 7,551-character static block is identical on every step, and only content after the images is invalidated.
+- **~41% prefix cache hit rate** (`157,056 / 384,777`, up from 0%): requests are ordered `[static text, images..., dynamic text]`; the 8,131-character static block is identical on every step, and only content after the images is invalidated.
 - Other optimizations: minimal tool DSL capped at `max_tokens=192`, at most 2 context images, up to 5 tools per round executed **as they stream in** (each completed line runs immediately, no waiting for the full response, no artificial gap; the same tool may repeat).
 - Full methodology and breakdown: [§14 Measured Speed](#14-measured-speed-latest-results).
 
@@ -84,7 +84,7 @@ Written instructions in the system prompt teach the model how to operate the com
 
 | Order | Block | Contents | Size |
 |---|---|---|---|
-| 1 | **Static text** (identical every step → prefix cache hit) | System rules (coordinate discipline, window/close signals, wait strategy, search strategy, open-file rules, input-box 3-step rule, shortcut preference, loading-state check, completion criteria…) + tool DSL table + screenshot/coordinate conventions | **~7,551 chars** |
+| 1 | **Static text** (identical every step → prefix cache hit) | System rules (coordinate discipline, window/close signals, wait strategy, search strategy, open-file rules, input-box 3-step rule, shortcut preference, loading-state check, completion criteria…) + tool DSL table + screenshot/coordinate conventions | **~8,131 chars** |
 | 2 | **Images (max 2)** | Image 1 = current screenshot (1024×640 JPEG with 0–1000 ruler + magnified arrow pointer); Image 2 = **screenshot taken right before the last real action** (empty/wait steps look further back; history capacity 20), `detail: 'original'` | 2 images |
 | 3 | **Dynamic text** (changes every step) | Goal + user interjections (all retained, same priority, latest intent wins) + optional plan (≤7 lines) + app changes (newly opened apps / windows / foreground changes) + rolling action history (last 24 entries / ~3,600 chars) + environment data (installed apps, running apps, on-screen windows, frontmost app, first 75 lines of focused AX tree) + normalized mouse coordinates + last result + warnings | ~5.7k chars |
 
@@ -93,7 +93,7 @@ Written instructions in the system prompt teach the model how to operate the com
 - Key detail: **the static block goes first**, followed by images and dynamic text. Images change every step, so putting them first invalidates the entire prefix and drops the cache hit rate to zero (verified: `cached_tokens` was always 0 with the old order). Now only the part after the images needs recomputation, yielding ~41% hits.
 - Planning is **skipped by default** (`planEnabled=false`): saves one screenshot-bearing request (166 samples: median 0.41s, mean 0.45s, max 2.63s) and a duplicate first capture — the first execution round goes straight into the loop. When enabled in settings, planning runs once with a separate prompt: one screenshot + one instruction → a plan of ≤7 lines, ≤10 characters per line.
 
-> **Note on prompt language**: the system prompt, tool receipts, and other text fed into the LLM context are intentionally kept in Chinese and are not translated, so the verified 7,551-character static prefix and benchmark numbers remain exact. The English descriptions in this document explain those rules for international readers.
+> **Note on prompt language**: the system prompt, tool receipts, and other text fed into the LLM context are intentionally kept in Chinese and are not translated, so the verified 8,131-character static prefix and benchmark numbers remain exact. The English descriptions in this document explain those rules for international readers.
 
 ### 🎙️ Voice: local recognition + hotwords, speech becomes commands
 
@@ -201,7 +201,7 @@ Each `executionStep()`:
    - Image 2 = **screenshot taken right before the last real action**. If the previous step was an empty/wait-only step, keep walking back until you find the most recent step that actually executed an action.
      (Each screenshot stored in history carries an `acted` flag; empty output, pure `wait`, parse failure, and aborts are marked `false`; history capacity 20.)
 4. **Build the prompt**: `buildExecText()` splits into two blocks —
-   - **Static text** (`execRules()` system rules + tool table, ~**7,551 chars, byte-for-byte identical on every step**);
+   - **Static text** (`execRules()` system rules + tool table, ~**8,131 chars, byte-for-byte identical on every step**);
    - **Dynamic text** (goal + user interjections, all retained and same priority with latest intent first + optional plan + app changes + rolling action history, last 24 entries / ~3,600 chars + environment data + normalized mouse coordinates + last result + warnings).
 5. **Call the LLM**: `stream: true`, `thinking: disabled`, `max_tokens` defaults to 192, `detail: 'original'`.
    **The fixed request order is `[static text, images..., dynamic text]`** — the static block must come first to hit the prefix cache; images change every step and would invalidate the entire prefix if placed first (`cached_tokens` was constantly 0 with the old order).
@@ -443,7 +443,7 @@ Python runtime lookup order: `DSD_VOICE_PYTHON` → bundled `Contents/Resources/
 ### 14.2 Cache hits
 
 - Across these 50 steps: `prompt_cache_hit 157,056 / 384,777 ≈ **40.8%**` (**0% before the optimization**).
-- Per-step hit rate ranged 33%–78% with a median of 36%, roughly matching **the static prefix's share of the full prompt** (7,551 static chars) — only the content after the images is invalidated on each step.
+- Per-step hit rate ranged 33%–78% with a median of 36%, roughly matching **the static prefix's share of the full prompt** (8,131 static chars) — only the content after the images is invalidated on each step.
 - Even the first step hit ~35% because the static prefix is reused across runs.
 
 ### 14.3 Why it's fast (agent side)
@@ -543,6 +543,22 @@ Startup is the same as the packaged app: permission onboarding → enter API key
 ```
 
 The packaging scripts ad-hoc sign the app (`com.dsdivex.mac`); it is not notarized, so Gatekeeper will block the first launch on other machines. For quick code iterations, copy changed files into `dist/DSDiveX.app/Contents/Resources/app/` and re-sign instead of rebuilding everything; see §12.
+
+---
+
+## Changelog (since v0.2.2, up to this commit)
+
+> Only effective, final changes are listed (intermediate wording that was later overwritten is omitted).
+
+- **Version 0.2.2**: `package.json` / `package-lock.json`, the Settings "About" line, `scripts/package_mac.sh`, the `dist` `Info.plist` (`CFBundleShortVersionString` / `CFBundleVersion`) and README badges are now `0.2.2`; the optional model bundle keeps its `v0.1.0` name.
+- **Single-execution rule**: if an operation produces no change, wait for the next round; **no operation (click, drag, scroll, control, input, shortcut, open, window action, etc.) may run more than once** — within a round or across rounds. If it had no effect, wait and re-read the screen or switch to a different new method. Repeating the same operation (≥2 times) triggers an immediate warning and fails that step (the old "up to 2 tries" policy was removed).
+- **Wait / loading policy**: if clicking a button leaves the UI unchanged, wait first (blank line or `wait`, re-check next round); an ordinary control with **3 consecutive empty/wait rounds** (loading rounds excluded) and no change → do not repeat the operation, switch to a different new method; web page loads, app launches and Spotlight animations wait **up to 5 rounds**, never repeating any operation while waiting, then switch method or `fail`.
+- **Prompt upgrades**:
+  - Identity header at the top: `你是DSDiveX，通过输出简短命令代替用户操作macOS的AI。每写完一行，该行就会作为命令立即执行。只按照操作顺序输出命令，不输出描述，不输出编号和层级，不输出MarkDown。`
+  - New `【看图先找目标】` rule: inspect screenshot text/icons for the target first; if present, click or activate it directly instead of scrolling/searching/switching apps first.
+  - New `【项目类型 vs 具体名称】` rule: when the user gives only a type (e.g. "文件"), the UI shows a concrete item name, possibly inside a list titled with the type (Chinese or English).
+  - New optional marker line **`maybe_done`** (Chinese "可能已完成" also accepted): when the model thinks the task may now be complete, output it on its own line (not a tool, doesn't use the 5-tool budget); the next round receives `maybe_done=true` in the dynamic text as a completion-judgment hint; it lasts one round and is logged as `maybe_done_prev / maybe_done_out`.
+- **Docs & artifacts**: `docs/SYSTEM_PROMPT.md` regenerated (static prompt **8131 chars**), stale retry wording removed from the prompt, `dist/DSDiveX.app` re-signed and `dist/DSDiveX.dmg` (299MB) rebuilt, README char counts synced.
 
 ---
 
