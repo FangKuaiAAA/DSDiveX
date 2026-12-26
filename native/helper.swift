@@ -1158,6 +1158,25 @@ func activateApp(_ a: NSRunningApplication) -> Bool {
     return appIsFront(a)
 }
 
+// 在访达中打开指定路径：目录 → 弹出该目录的访达窗口；文件 → 在访达中定位并选中该文件。
+// 支持 ~ 展开；路径可为中文/空格；不存在的路径返回 not_found。
+func doOpenFinder(_ obj: [String: Any]) -> [String: Any] {
+    let raw = ((obj["path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    if raw.isEmpty { return ["ok": false, "error": "path_empty"] }
+    let expanded = (raw as NSString).expandingTildeInPath
+    let u = URL(fileURLWithPath: expanded).standardizedFileURL
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) else {
+        return ["ok": false, "error": "not_found", "path": u.path]
+    }
+    if isDir.boolValue {
+        let ok = NSWorkspace.shared.open(u) // 目录 → 默认用访达打开窗口
+        return ["ok": ok, "path": u.path, "is_dir": true]
+    }
+    NSWorkspace.shared.activateFileViewerSelecting([u]) // 文件 → 打开所在文件夹并选中
+    return ["ok": true, "path": u.path, "is_dir": false]
+}
+
 func doOpenApp(_ obj: [String: Any]) -> [String: Any] {
     let q = (obj["name"] as? String) ?? ""
     guard let info = resolveApp(q) else { return ["ok": false, "error": "app_not_found", "name": q] }
@@ -1748,6 +1767,7 @@ func handle(_ line: String) {
     case "scroll":
         emitResponse(id, lockedAction(obj) { doScroll(obj) })
     case "open_app": emitResponse(id, doOpenApp(obj))
+    case "open_finder": emitResponse(id, doOpenFinder(obj))
     case "dock": emitResponse(id, doDock(obj))
     case "win": emitResponse(id, doWin(obj))
     case "spotlight": emitResponse(id, lockedAction(obj) { doSpotlight(obj) })

@@ -70,7 +70,7 @@ With thinking disabled (`thinking: { type: 'disabled' }`), DeepSeek's time-to-fi
 | Previous action finished → next request sent | 0.186s |
 
 - Best **action → action** latency: **0.889s**, about **19% below** the 1.1s target. Median pure model decision is 0.673s (the higher overall median includes `wait` steps and UI loading).
-- **~41% prefix cache hit rate** (`157,056 / 384,777`, up from 0%): requests are ordered `[static text, images..., dynamic text]`; the 5,531-character static block is identical on every step, and only content after the images is invalidated.
+- **~41% prefix cache hit rate** (`157,056 / 384,777`, up from 0%): requests are ordered `[static text, images..., dynamic text]`; the 6,903-character static block is identical on every step, and only content after the images is invalidated.
 - Other optimizations: minimal tool DSL capped at `max_tokens=192`, at most 2 context images, up to 5 tools per round executed **as they stream in** (each completed line runs immediately, no waiting for the full response, no artificial gap; the same tool may repeat).
 - Full methodology and breakdown: [§14 Measured Speed](#14-measured-speed-latest-results).
 
@@ -84,7 +84,7 @@ Written instructions in the system prompt teach the model how to operate the com
 
 | Order | Block | Contents | Size |
 |---|---|---|---|
-| 1 | **Static text** (identical every step → prefix cache hit) | System rules (coordinate discipline, window/close signals, wait strategy, search strategy, completion criteria…) + tool DSL table + screenshot/coordinate conventions | **~5,531 chars** |
+| 1 | **Static text** (identical every step → prefix cache hit) | System rules (coordinate discipline, window/close signals, wait strategy, search strategy, open-file rules, input-box 3-step rule, shortcut preference, loading-state check, completion criteria…) + tool DSL table + screenshot/coordinate conventions | **~6,903 chars** |
 | 2 | **Images (max 2)** | Image 1 = current screenshot (1024×640 JPEG with 0–1000 ruler + magnified arrow pointer); Image 2 = **screenshot taken right before the last real action** (empty/wait steps look further back; history capacity 20), `detail: 'original'` | 2 images |
 | 3 | **Dynamic text** (changes every step) | Goal + user interjections (all retained, same priority, latest intent wins) + optional plan (≤7 lines) + app changes (newly opened apps / windows / foreground changes) + rolling action history (last 24 entries / ~3,600 chars) + environment data (installed apps, running apps, on-screen windows, frontmost app, first 75 lines of focused AX tree) + normalized mouse coordinates + last result + warnings | ~5.7k chars |
 
@@ -93,7 +93,7 @@ Written instructions in the system prompt teach the model how to operate the com
 - Key detail: **the static block goes first**, followed by images and dynamic text. Images change every step, so putting them first invalidates the entire prefix and drops the cache hit rate to zero (verified: `cached_tokens` was always 0 with the old order). Now only the part after the images needs recomputation, yielding ~41% hits.
 - Planning is **skipped by default** (`planEnabled=false`): saves one screenshot-bearing request (166 samples: median 0.41s, mean 0.45s, max 2.63s) and a duplicate first capture — the first execution round goes straight into the loop. When enabled in settings, planning runs once with a separate prompt: one screenshot + one instruction → a plan of ≤7 lines, ≤10 characters per line.
 
-> **Note on prompt language**: the system prompt, tool receipts, and other text fed into the LLM context are intentionally kept in Chinese and are not translated, so the verified 5,531-character static prefix and benchmark numbers remain exact. The English descriptions in this document explain those rules for international readers.
+> **Note on prompt language**: the system prompt, tool receipts, and other text fed into the LLM context are intentionally kept in Chinese and are not translated, so the verified 6,903-character static prefix and benchmark numbers remain exact. The English descriptions in this document explain those rules for international readers.
 
 ### 🎙️ Voice: local recognition + hotwords, speech becomes commands
 
@@ -201,7 +201,7 @@ Each `executionStep()`:
    - Image 2 = **screenshot taken right before the last real action**. If the previous step was an empty/wait-only step, keep walking back until you find the most recent step that actually executed an action.
      (Each screenshot stored in history carries an `acted` flag; empty output, pure `wait`, parse failure, and aborts are marked `false`; history capacity 20.)
 4. **Build the prompt**: `buildExecText()` splits into two blocks —
-   - **Static text** (`execRules()` system rules + tool table, ~**5,531 chars, byte-for-byte identical on every step**);
+   - **Static text** (`execRules()` system rules + tool table, ~**6,903 chars, byte-for-byte identical on every step**);
    - **Dynamic text** (goal + user interjections, all retained and same priority with latest intent first + optional plan + app changes + rolling action history, last 24 entries / ~3,600 chars + environment data + normalized mouse coordinates + last result + warnings).
 5. **Call the LLM**: `stream: true`, `thinking: disabled`, `max_tokens` defaults to 192, `detail: 'original'`.
    **The fixed request order is `[static text, images..., dynamic text]`** — the static block must come first to hit the prefix cache; images change every step and would invalidate the entire prefix if placed first (`cached_tokens` was constantly 0 with the old order).
@@ -260,9 +260,11 @@ Each run writes `~/Library/Application Support/dsdivex-mac/runs/run-<timestamp>.
 | `win arrange <AppA> <AppB> [topbottom]` | Place two windows side by side (default left/right; executed sequentially to avoid AX contention) |
 | `spotlight ["query"]` | Open Spotlight and **write directly into the search field** (AX value, no clipboard, **never presses Enter**) |
 | `control_center [open\|close]` | Open / close Control Center |
-| `annotate X Y "≤15 characters"` / `hud "short text"` | On-screen annotation / transient toast |
+| `hotkey <mod>+<letter>` | Shortcut: 1–2 modifiers (`cmd`/`ctrl`/`alt`/`shift`) + a single letter, e.g. `hotkey cmd+shift+s`; **shortcuts are preferred** |
+| `finder <path>` | Open a path in Finder (dir → Finder window; file → reveal & select; supports `~` and absolute paths), e.g. `finder ~/Desktop` |
+| `annotate X Y "≤9 chars"` / `hud "≤9 chars"` | On-screen annotation / transient toast (**fewer than 10 characters**; required for user messages, no plain text replies) |
 | `wait [ms≤400]` | Take no action this step; wait for the UI to change |
-| `done <message>` / `fail <reason>` | Finish (must be on its own final line) |
+| `done <message>` / `fail <reason>` | Finish (must be on its own final line; message/reason **fewer than 10 characters**) |
 
 ### Event-driven wait
 
@@ -440,7 +442,7 @@ Python runtime lookup order: `DSD_VOICE_PYTHON` → bundled `Contents/Resources/
 ### 14.2 Cache hits
 
 - Across these 50 steps: `prompt_cache_hit 157,056 / 384,777 ≈ **40.8%**` (**0% before the optimization**).
-- Per-step hit rate ranged 33%–78% with a median of 36%, roughly matching **the static prefix's share of the full prompt** (5,531 static chars) — only the content after the images is invalidated on each step.
+- Per-step hit rate ranged 33%–78% with a median of 36%, roughly matching **the static prefix's share of the full prompt** (6,903 static chars) — only the content after the images is invalidated on each step.
 - Even the first step hit ~35% because the static prefix is reused across runs.
 
 ### 14.3 Why it's fast (agent side)
