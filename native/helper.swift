@@ -1736,6 +1736,11 @@ func handle(_ line: String) {
         emitResponse(id, lockedAction(obj) { doKey(obj) })
     case "capture": emitResponse(id, doCapture(obj))
     case "quickstate": emitResponse(id, quickAppState())
+    case "wait_ui":
+        // 流式执行：一次回复里的多个工具全部执行完后，统一等一次界面响应
+        let wspec = (obj["wait"] as? [String: Any]) ?? ["max_ms": 400, "stable_ms": 70, "nochange_ms": 200]
+        let bs = snapshotSeqs()
+        emitResponse(id, waitForChange(wspec, base: (bs.0, bs.1, bs.2), t0: nowSec()))
     case "click":
         emitResponse(id, lockedAction(obj) { doClick(obj) })
     case "drag":
