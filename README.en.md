@@ -70,7 +70,7 @@ With thinking disabled (`thinking: { type: 'disabled' }`), DeepSeek's time-to-fi
 | Previous action finished → next request sent | 0.186s |
 
 - Best **action → action** latency: **0.889s**, about **19% below** the 1.1s target. Median pure model decision is 0.673s (the higher overall median includes `wait` steps and UI loading).
-- **~41% prefix cache hit rate** (`157,056 / 384,777`, up from 0%): requests are ordered `[static text, images..., dynamic text]`; the 7,566-character static block is identical on every step, and only content after the images is invalidated.
+- **~41% prefix cache hit rate** (`157,056 / 384,777`, up from 0%): requests are ordered `[static text, images..., dynamic text]`; the 7,551-character static block is identical on every step, and only content after the images is invalidated.
 - Other optimizations: minimal tool DSL capped at `max_tokens=192`, at most 2 context images, up to 5 tools per round executed **as they stream in** (each completed line runs immediately, no waiting for the full response, no artificial gap; the same tool may repeat).
 - Full methodology and breakdown: [§14 Measured Speed](#14-measured-speed-latest-results).
 
@@ -84,7 +84,7 @@ Written instructions in the system prompt teach the model how to operate the com
 
 | Order | Block | Contents | Size |
 |---|---|---|---|
-| 1 | **Static text** (identical every step → prefix cache hit) | System rules (coordinate discipline, window/close signals, wait strategy, search strategy, open-file rules, input-box 3-step rule, shortcut preference, loading-state check, completion criteria…) + tool DSL table + screenshot/coordinate conventions | **~7,566 chars** |
+| 1 | **Static text** (identical every step → prefix cache hit) | System rules (coordinate discipline, window/close signals, wait strategy, search strategy, open-file rules, input-box 3-step rule, shortcut preference, loading-state check, completion criteria…) + tool DSL table + screenshot/coordinate conventions | **~7,551 chars** |
 | 2 | **Images (max 2)** | Image 1 = current screenshot (1024×640 JPEG with 0–1000 ruler + magnified arrow pointer); Image 2 = **screenshot taken right before the last real action** (empty/wait steps look further back; history capacity 20), `detail: 'original'` | 2 images |
 | 3 | **Dynamic text** (changes every step) | Goal + user interjections (all retained, same priority, latest intent wins) + optional plan (≤7 lines) + app changes (newly opened apps / windows / foreground changes) + rolling action history (last 24 entries / ~3,600 chars) + environment data (installed apps, running apps, on-screen windows, frontmost app, first 75 lines of focused AX tree) + normalized mouse coordinates + last result + warnings | ~5.7k chars |
 
@@ -93,7 +93,7 @@ Written instructions in the system prompt teach the model how to operate the com
 - Key detail: **the static block goes first**, followed by images and dynamic text. Images change every step, so putting them first invalidates the entire prefix and drops the cache hit rate to zero (verified: `cached_tokens` was always 0 with the old order). Now only the part after the images needs recomputation, yielding ~41% hits.
 - Planning is **skipped by default** (`planEnabled=false`): saves one screenshot-bearing request (166 samples: median 0.41s, mean 0.45s, max 2.63s) and a duplicate first capture — the first execution round goes straight into the loop. When enabled in settings, planning runs once with a separate prompt: one screenshot + one instruction → a plan of ≤7 lines, ≤10 characters per line.
 
-> **Note on prompt language**: the system prompt, tool receipts, and other text fed into the LLM context are intentionally kept in Chinese and are not translated, so the verified 7,566-character static prefix and benchmark numbers remain exact. The English descriptions in this document explain those rules for international readers.
+> **Note on prompt language**: the system prompt, tool receipts, and other text fed into the LLM context are intentionally kept in Chinese and are not translated, so the verified 7,551-character static prefix and benchmark numbers remain exact. The English descriptions in this document explain those rules for international readers.
 
 ### 🎙️ Voice: local recognition + hotwords, speech becomes commands
 
@@ -201,7 +201,7 @@ Each `executionStep()`:
    - Image 2 = **screenshot taken right before the last real action**. If the previous step was an empty/wait-only step, keep walking back until you find the most recent step that actually executed an action.
      (Each screenshot stored in history carries an `acted` flag; empty output, pure `wait`, parse failure, and aborts are marked `false`; history capacity 20.)
 4. **Build the prompt**: `buildExecText()` splits into two blocks —
-   - **Static text** (`execRules()` system rules + tool table, ~**7,566 chars, byte-for-byte identical on every step**);
+   - **Static text** (`execRules()` system rules + tool table, ~**7,551 chars, byte-for-byte identical on every step**);
    - **Dynamic text** (goal + user interjections, all retained and same priority with latest intent first + optional plan + app changes + rolling action history, last 24 entries / ~3,600 chars + environment data + normalized mouse coordinates + last result + warnings).
 5. **Call the LLM**: `stream: true`, `thinking: disabled`, `max_tokens` defaults to 192, `detail: 'original'`.
    **The fixed request order is `[static text, images..., dynamic text]`** — the static block must come first to hit the prefix cache; images change every step and would invalidate the entire prefix if placed first (`cached_tokens` was constantly 0 with the old order).
@@ -284,7 +284,7 @@ After each action tool, the helper runs `waitForChange()` (`WAIT_SPEC`: max 400m
 - **Window controls**: double-click the title bar for fullscreen; in the top-left traffic lights, **first dot from the left = Close**, **second = Minimize** (unfocused windows show gray dots — **judge by position, not color**). Prefer `win` tools; fall back to clicks only if they fail.
 - **"Closed" signals**: a button changes from highlighted (blue/green/accent) to gray/white/transparent, **or** the associated list/panel disappears (e.g. Wi‑Fi or Bluetooth networks). **Either** signal means it is closed.
 - **Single-execution rule**: if an operation produces no change, wait for the next round; **never execute any operation (click, control, input, shortcut, etc.) more than once** — if it had no effect, wait and re-read the screen or switch to a different new method.
-- **Wait strategy**: ordinary controls: if the UI changes after clicking a button, wait first; 3 empty/wait rounds in a row (loading rounds do not count) with no change → do not repeat the operation, switch to a different new method; web page loads, app launches, and Spotlight animations → wait up to 5 rounds; do not repeat any operation while waiting.
+- **Wait strategy**: ordinary controls: if clicking a button produces no UI change, wait first (blank line/wait); 3 empty/wait rounds in a row (loading rounds do not count) with no change → do not repeat the operation, switch to a different new method; web page loads, app launches, and Spotlight animations → wait up to 5 rounds; do not repeat any operation while waiting.
 - **Search**: if the user says "search / find / look up", start with `spotlight "keyword"`; wait one round for Spotlight's animation; single-click apps, **double-click** files/folders; never retry something already open.
 - **Default browser**: Safari.
 - **Completion criteria**: for verifiable tasks, check whether the page shows the expected content/title/item and **emit `done` immediately**; for tasks with no completion signal, consider the task complete as soon as the required actions are done — don't wait for a confirmation that will never appear.
@@ -443,7 +443,7 @@ Python runtime lookup order: `DSD_VOICE_PYTHON` → bundled `Contents/Resources/
 ### 14.2 Cache hits
 
 - Across these 50 steps: `prompt_cache_hit 157,056 / 384,777 ≈ **40.8%**` (**0% before the optimization**).
-- Per-step hit rate ranged 33%–78% with a median of 36%, roughly matching **the static prefix's share of the full prompt** (7,566 static chars) — only the content after the images is invalidated on each step.
+- Per-step hit rate ranged 33%–78% with a median of 36%, roughly matching **the static prefix's share of the full prompt** (7,551 static chars) — only the content after the images is invalidated on each step.
 - Even the first step hit ~35% because the static prefix is reused across runs.
 
 ### 14.3 Why it's fast (agent side)
