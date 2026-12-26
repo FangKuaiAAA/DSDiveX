@@ -1,7 +1,7 @@
 <h1 align="center">DSDiveX</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.1.0-blue?style=for-the-badge" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.2.2-blue?style=for-the-badge" alt="version">
   <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/macOS-arm64-1f1f1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-orange?style=for-the-badge" alt="Apple Silicon">

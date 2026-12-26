@@ -1,6 +1,6 @@
 {
   "name": "dsdivex-mac",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "private": true,
   "description": "DSDiveX mouse-only GUI agent - macOS Electron port",
   "main": "main.js",

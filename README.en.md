@@ -1,7 +1,7 @@
 <h1 align="center">DSDiveX</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.1.0-blue?style=for-the-badge" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.2.2-blue?style=for-the-badge" alt="version">
   <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/voice--driven-GUI%20agent-1f1f1f?style=for-the-badge" alt="GUI agent">
   <img src="https://img.shields.io/badge/local%20ASR-Qwen3-orange?style=for-the-badge" alt="Local ASR">
@@ -44,7 +44,7 @@ DSDiveX is a voice-driven GUI computer-use agent. It drives your computer throug
 
 **Built around DeepSeek's fast response when thinking is disabled (`thinking: { type: 'disabled' }`).**
 
-- Version: `0.1.0`
+- Version: `0.2.2`
 - Stack: Electron 38 + Swift native helper + Python voice worker (current release is an arm64 build; **Windows support is planned**)
 - **Honest note**: this is a first release with many rough edges still to smooth out. Planned work includes faster first-step response, multi-provider support (not limited to DeepSeek), UI improvements, Windows support, and multilingual support — plus more modes and features. I hope DSDiveX has a long road ahead.
 - **Contributions are welcome** — come build it with us.
