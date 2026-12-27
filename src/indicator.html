@@ -7,7 +7,7 @@
   :root {
     --text: #f5f5f7;
     --text-2: rgba(235, 235, 245, .68);
-    --text-3: rgba(235, 235, 245, .44);
+    --text-3: rgba(235, 235, 245, .46);
     --accent: #0a84ff;
     --green: #30d158;
     --orange: #ff9f0a;
@@ -20,10 +20,10 @@
   }
   * { box-sizing: border-box; }
 
-  /* 分离式指示器：不再是一整块卡片，而是若干各自独立的玻璃小岛，垂直堆叠在顶部中央 */
+  /* 分离式指示器：圆形 logo + 状态/语音合体卡 + 用户气泡 + 输出气泡 + 提示 + 反馈，各自独立悬浮 */
   #card {
     width: 180px; min-height: 180px; height: auto;
-    padding: 2px 2px 10px;
+    padding: 6px 5px 10px;
     display: flex; flex-direction: column; align-items: center; gap: 7px; flex-wrap: nowrap;
     background: transparent; border: none; box-shadow: none;
     color: var(--text);
@@ -31,14 +31,14 @@
     -webkit-font-smoothing: antialiased;
     letter-spacing: .005em;
   }
-  /* 所有模块共用的玻璃材质 */
+  /* 玻璃材质：不透明度约 90%+；阴影收紧在窗口内，避免被窗口边界裁切出现方形灰影 */
   .module {
-    background: linear-gradient(180deg, rgba(42, 46, 60, .88), rgba(18, 20, 28, .92));
-    border: 1px solid rgba(255, 255, 255, .11);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .12);
+    background: linear-gradient(180deg, rgba(40, 44, 58, .94), rgba(22, 24, 33, .94));
+    border: 1px solid rgba(255, 255, 255, .13);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .12);
   }
 
-  /* ① 顶部圆形 logo 小岛（圆形小 logo 保持原样） */
+  /* ① 顶部圆形 logo（圆形小 logo 保持原样） */
   .badge { display: flex; justify-content: center; align-items: center; padding: 0; flex: none; }
   .icon-circle {
     width: 64px; height: 64px; border-radius: 50%; overflow: hidden;
@@ -47,11 +47,13 @@
   }
   .icon-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-  /* ② 状态胶囊：状态点 + 状态文字 + 步骤 */
-  .status-pill {
-    display: flex; align-items: center; gap: 6px; max-width: 176px;
-    padding: 5px 11px 5px 10px; border-radius: 999px;
+  /* ② 状态 + 语音 合体卡 */
+  .sv-card {
+    width: 100%; max-width: 170px; flex: none;
+    padding: 7px 12px 7px; border-radius: 18px;
+    display: flex; flex-direction: column; gap: 5px;
   }
+  .sv-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; flex: none;
     transition: background-color .25s ease, box-shadow .25s ease; }
   .dot.planning, .dot.resetting { background: var(--orange); box-shadow: 0 0 0 3px rgba(255, 159, 10, .18); }
@@ -63,58 +65,58 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #step { margin-left: auto; flex: none; color: var(--text-3); font-weight: 600; font-variant-numeric: tabular-nums; font-size: 10px; }
 
-  /* ③ 语音胶囊：声波条 + 语音状态 */
-  #voice {
-    display: flex; align-items: center; gap: 6px; max-width: 176px;
-    padding: 4px 11px; border-radius: 999px; color: var(--text-2); font-size: 10px; min-height: 24px;
+  .sv-voice {
+    display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 16px;
+    padding-top: 5px; border-top: 1px solid rgba(255, 255, 255, .08);
+    color: var(--text-2); font-size: 10px;
   }
   #bars { display: inline-flex; align-items: center; gap: 2px; height: 12px; flex: none; }
   #bars i { display: block; width: 2.5px; border-radius: 2px; background: var(--accent); height: 4px; opacity: .55; }
-  #voice.speaking #bars i { opacity: 1; animation: bar 0.66s ease-in-out infinite alternate; }
-  #voice.speaking #bars i:nth-child(2) { animation-delay: .12s; }
-  #voice.speaking #bars i:nth-child(3) { animation-delay: .24s; }
-  #voice.speaking #bars i:nth-child(4) { animation-delay: .36s; }
-  #voice.transcribing #bars i { opacity: 1; background: var(--orange); animation: bar 0.5s ease-in-out infinite alternate; }
-  #voice.transcribing #bars i:nth-child(2) { animation-delay: .1s; }
-  #voice.transcribing #bars i:nth-child(3) { animation-delay: .2s; }
-  #voice.transcribing #bars i:nth-child(4) { animation-delay: .3s; }
+  .sv-voice.speaking #bars i { opacity: 1; animation: bar 0.66s ease-in-out infinite alternate; }
+  .sv-voice.speaking #bars i:nth-child(2) { animation-delay: .12s; }
+  .sv-voice.speaking #bars i:nth-child(3) { animation-delay: .24s; }
+  .sv-voice.speaking #bars i:nth-child(4) { animation-delay: .36s; }
+  .sv-voice.transcribing #bars i { opacity: 1; background: var(--orange); animation: bar 0.5s ease-in-out infinite alternate; }
+  .sv-voice.transcribing #bars i:nth-child(2) { animation-delay: .1s; }
+  .sv-voice.transcribing #bars i:nth-child(3) { animation-delay: .2s; }
+  .sv-voice.transcribing #bars i:nth-child(4) { animation-delay: .3s; }
   @keyframes bar { from { height: 3px; } to { height: 11px; } }
   #voiceText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* ④ 用户说的话：独立蓝色气泡，完整显示不截断 */
+  /* ③ 用户说的话：独立蓝色气泡（不透明度约 90%+），完整显示不截断 */
   #userBlock {
-    display: none; width: 176px; border-radius: 15px; padding: 6px 9px;
-    background: linear-gradient(180deg, rgba(10, 132, 255, .22), rgba(10, 132, 255, .12));
-    border: 1px solid rgba(10, 132, 255, .34);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .1);
+    display: none; width: 100%; max-width: 170px; border-radius: 14px; padding: 6px 10px;
+    background: linear-gradient(180deg, rgba(24, 58, 108, .95), rgba(16, 42, 82, .95));
+    border: 1px solid rgba(96, 160, 255, .42);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .1);
   }
   #userBlock.on { display: block; animation: rise .22s var(--ease-out) both; }
-  #userLabel { color: #8ec5ff; font-size: 9px; font-weight: 700; letter-spacing: .05em; margin-bottom: 1px; }
+  #userLabel { color: #9cc8ff; font-size: 9px; font-weight: 700; letter-spacing: .05em; margin-bottom: 1px; }
   #userText {
     color: #eef6ff; font-size: 11px; font-weight: 600; line-height: 1.45;
     white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
     max-height: none; overflow: visible;
   }
 
-  /* ⑤ 模型最终输出：独立绿色气泡 */
+  /* ④ 模型最终输出：独立绿色气泡 */
   #say {
-    display: none; max-width: 176px; border-radius: 13px; padding: 6px 10px;
-    background: linear-gradient(180deg, rgba(48, 209, 88, .16), rgba(48, 209, 88, .08));
-    border: 1px solid rgba(48, 209, 88, .3);
-    box-shadow: 0 8px 20px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .08);
-    color: #9ae6ad; font-size: 10.5px; font-weight: 600; line-height: 1.45;
+    display: none; max-width: 170px; border-radius: 13px; padding: 6px 10px;
+    background: linear-gradient(180deg, rgba(20, 68, 42, .95), rgba(14, 50, 32, .95));
+    border: 1px solid rgba(80, 210, 120, .42);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .08);
+    color: #aaf0bb; font-size: 10.5px; font-weight: 600; line-height: 1.45;
     white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
   }
   #say.on { display: block; animation: rise .22s var(--ease-out) both; }
 
-  /* ⑥ 提示气泡 */
+  /* ⑤ 提示气泡 */
   #msg {
-    max-width: 176px; border-radius: 14px; padding: 5px 10px; text-align: center;
-    color: var(--text-3); font-size: 10px; overflow: hidden; word-break: break-word; line-height: 1.45;
+    max-width: 170px; border-radius: 14px; padding: 5px 10px; text-align: center;
+    color: var(--text-2); font-size: 10px; overflow: hidden; word-break: break-word; line-height: 1.45;
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
   }
 
-  /* ⑦ 瞬时反馈小胶囊 */
+  /* ⑥ 瞬时反馈小胶囊 */
   #flash {
     display: none; align-items: center; height: 22px; padding: 0 10px; border-radius: 999px;
     color: #5ee08a; font-size: 10px; font-weight: 650; letter-spacing: .01em;
@@ -124,7 +126,7 @@
 
   @keyframes rise { from { opacity: 0; transform: translateY(5px) scale(.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
-    #voice.speaking #bars i, #voice.transcribing #bars i { animation: none; opacity: 1; height: 7px; }
+    .sv-voice.speaking #bars i, .sv-voice.transcribing #bars i { animation: none; opacity: 1; height: 7px; }
     #userBlock.on, #say.on, #flash:not(:empty) { animation: none; }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
@@ -139,10 +141,12 @@
       <img src="../assets/icons/icon-circle.png" alt="DSDiveX">
     </div>
   </div>
-  <div class="module status-pill">
-    <span class="dot" id="dot"></span><span id="state">待机</span><span id="step">0/0</span>
+  <div class="module sv-card">
+    <div class="sv-row">
+      <span class="dot" id="dot"></span><span id="state">待机</span><span id="step">0/0</span>
+    </div>
+    <div class="sv-voice" id="voice"><span id="bars"><i></i><i></i><i></i><i></i></span><span id="voiceText">语音启动中…</span></div>
   </div>
-  <div class="module" id="voice"><span id="bars"><i></i><i></i><i></i><i></i></span><span id="voiceText">语音启动中…</span></div>
   <div id="userBlock"><div id="userLabel">我说</div><div id="userText"></div></div>
   <div id="say"></div>
   <div class="module" id="msg">说一句话开始，或双击 Esc 停止</div>
@@ -219,7 +223,7 @@
     voiceLoading = !v || v.state === 'starting';
     renderStateLabel();
     const box = $('voice');
-    box.className = 'module';
+    box.className = 'sv-voice';
     if (v.state === 'speaking' || v.state === 'transcribing') box.classList.add(v.state);
     const textMap = {
       starting: '语音加载中…', listening: '正在监听', speaking: '正在聆听…', transcribing: '转写中…', error: v.message || '语音不可用', off: '语音已关闭'
