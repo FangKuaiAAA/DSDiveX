@@ -89,3 +89,32 @@ Windows 上 MLX 不可用，方案按优先级：
 - **屏幕捕获 API 可用性**：`Windows.Graphics.Capture` 需要 Win10 1903+（推荐 Win11）；旧系统 GDI 兜底。
 - **中文输入法**：`SendInput` Unicode 注入会绕过 IME 组词，`type` 走剪贴板+Ctrl+V 或 `WM_SETTEXT`（UIA ValuePattern）更稳，需实测。
 - **hdr/宽色域**：截图颜色空间统一转 sRGB，避免模型看到偏色。
+
+---
+
+## 9. 适配准备进度（2026-12-27，0.4.1 基线）
+
+### 已完成（代码层，macOS 行为保持不变）
+
+- **`lib/platform.js`（新增，平台适配层）**：集中所有平台差异——
+  - `platformInfo()`：`{os, arch, label, archLabel, isMac, isWin}`，供主进程/界面展示；
+  - `helperBin()` / `helperMissingHint()` / `helperSpawnOptions()`：mac 取 `native/helper`、Windows 取 `native/helper.exe`（`DSD_HELPER` 可覆盖），Windows 加 `windowsHide:true`；
+  - `applyOverlay(win)`：mac 保持 `alwaysOnTop('screen-saver')` + `visibleOnAllWorkspaces({visibleOnFullScreen:true})`；Windows 只设 `alwaysOnTop(true)`；
+  - `mediaStatus()` / `askMediaAccess()` / `openPermissionSettings()`：mac 走 TCC 与 `x-apple.systempreferences:`；Windows 返回 `granted`、不申请，设置页跳 `ms-settings:privacy(-microphone)`；
+  - `pythonCandidates()`：mac 为 `Resources/python/bin/python3.12` + `.venv/bin/python`；Windows 为 `python.exe` + `.venv/Scripts/python.exe`；
+  - `modelPackageName()`：mac 保持 `DSDiveX-models-v0.1.0-macos-arm64.zip`；Windows 预留 `DSDiveX-models-v0.1.0-windows-{x64|arm64}.zip`。
+- **`lib/native.js`**：helper 路径 / 启动参数 / 缺失提示改走 `platform`。
+- **`main.js`**：权限查询与申请、权限页打开、托盘模板图、指示窗覆盖层、模型包名改走 `platform`；`runtime:get` 增加 `platform` 与 `version`（供关于页动态显示）。
+- **`lib/glowWindow.js` / `lib/annotationWindow.js`**：覆盖层跨空间/置顶统一调 `platform.applyOverlay()`。
+- **`lib/voice.js`**：Python 候选路径跨平台，spawn 加 `windowsHide`。
+- **`src/settings.html`**：关于页的副标题、平台、运行栈、版本号改为读 `runtime:get` 动态渲染（Windows 上不再写死 macOS / Apple Silicon）。
+- **`docs/helper-protocol.md`（新增）**：把 `lib/native.js` ↔ helper 的 JSON 行协议（25 个命令的请求参数、响应字段、事件、`wait_ui`、`capture` 回执与刻度/指针规格）完整文档化，可直接作为 Windows helper 的实现契约。
+- **另外 0.4.1 的「无语音模式（通过键入使用）」与「键入对话」不依赖语音/键盘权限**，Windows 首版可先用这两项跑通主流程，再接语音。
+
+### 下一步（需在 Windows 机器上做）
+
+1. `native/win/`：按 `docs/helper-protocol.md` 实现 C# helper（骨架与构建命令见 `native/win/README.md`），先 `info/quickstate/capture/click/type/key/scroll/wait_ui/perms` 跑通。
+2. 覆盖层：安装包里给指示窗/光边/标注页面开启 `setContentProtection(true)`（或抓屏时隐藏），保证 Windows 抓屏不拍到自身覆盖层。
+3. 语音：ONNX Runtime（DirectML/CUDA）替换 MLX 后端，`voice_worker.py` 充当同一协议 worker；或先用无语音模式 + 云端 ASR。
+4. 打包：electron-builder NSIS + `scripts/package_win.ps1` + 模型包 `package_models_win.ps1`。
+5. 实测与回归：DPI/多屏、UIPI 提权提示、中文输入法、WaitUI 三路序号、延迟对照 0.889s。

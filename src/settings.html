@@ -556,14 +556,14 @@
           <div class="about-hero">
             <div class="about-logo"><img src="../assets/icons/app-icon-512.png" alt="DSDiveX"></div>
             <div class="about-title">DSDiveX</div>
-            <div class="about-sub">macOS 桌面 GUI Agent · 语音下指令</div>
-            <div class="about-ver">版本 0.4.1</div>
+            <div class="about-sub" id="aboutSub">macOS 桌面 GUI Agent · 语音下指令</div>
+            <div class="about-ver" id="aboutVer">版本 0.4.1</div>
           </div>
           <div class="about-divider"></div>
           <dl class="kv about-kv">
             <div><dt>开发者</dt><dd>FangKuaiAAA（bilibili-方x盒）</dd></div>
-            <div><dt>平台</dt><dd>macOS · Apple Silicon（arm64）</dd></div>
-            <div><dt>运行栈</dt><dd>Electron 38 · Swift helper · Python 语音</dd></div>
+            <div><dt>平台</dt><dd id="aboutPlatform">macOS · Apple Silicon（arm64）</dd></div>
+            <div><dt>运行栈</dt><dd id="aboutStack">Electron 38 · Swift helper · Python 语音</dd></div>
             <div><dt>开源许可证</dt><dd>GNU GPL v3.0</dd></div>
           </dl>
           <div class="about-foot">个人和 WorkBuddy 完成。</div>
@@ -931,6 +931,14 @@
       if (rt.service) applyService(rt.service);
       applyStatus(rt.status);
       if (rt.voice) applyVoiceEvent(rt.voice);
+      if (rt.platform) {
+        const p = rt.platform;
+        const sub = $('aboutSub'), plat = $('aboutPlatform'), stack = $('aboutStack'), ver = $('aboutVer');
+        if (sub) sub.textContent = p.label + ' 桌面 GUI Agent · 语音下指令';
+        if (plat) plat.textContent = p.label + ' · ' + p.archLabel;
+        if (stack) stack.textContent = p.isMac ? 'Electron 38 · Swift helper · Python 语音' : ('Electron 38 · ' + (p.isWin ? '.NET helper（筹备中）' : 'helper') + ' · Python 语音');
+        if (ver && rt.version) ver.textContent = '版本 ' + rt.version;
+      }
       const note = $('modelsNote');
       if (note && rt.modelsDir) {
         const rootDir = rt.modelsDir.replace(/[\\/]models[\\/]?$/, '');

@@ -3,7 +3,7 @@ const fsErr = require('fs');
 const _errLog = '/tmp/dsd_main_error.log';
 process.on('uncaughtException', (e) => { try { fsErr.appendFileSync(_errLog, 'UNCAUGHT ' + ((e && e.stack) || e) + '\n'); } catch (_) {} console.error(e); });
 process.on('unhandledRejection', (e) => { try { fsErr.appendFileSync(_errLog, 'UNHANDLED ' + ((e && e.stack) || e) + '\n'); } catch (_) {} console.error(e); });
-const { app, BrowserWindow, ipcMain, screen, shell, systemPreferences, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { NativeHelper } = require('./lib/native');
@@ -12,6 +12,7 @@ const { AnnotationWindow } = require('./lib/annotationWindow');
 const { VoiceService } = require('./lib/voice');
 const { buildHotwords, HOTWORD_LIMIT } = require('./lib/hotwords');
 const { Agent, DEFAULT_TASK_PROMPT } = require('./lib/agent');
+const platform = require('./lib/platform');
 
 const IND = 310;
 
@@ -63,7 +64,7 @@ function setServiceState(patch) {
 }
 
 // 独立模型包：解压到“文档/DSDiveXMODLE/”生成 文档/DSDiveXMODLE/models/...；启动前检测该位置
-const MODEL_PKG_NAME = 'DSDiveX-models-v0.1.0-macos-arm64.zip';
+const MODEL_PKG_NAME = platform.modelPackageName();
 const MODEL_ROOT_NAME = 'DSDiveXMODLE';
 const LOCAL_MODEL_SUBDIR = 'Qwen3-ASR-0.6B-bf16';
 const LOCAL_MODEL_FILES = [
@@ -280,8 +281,7 @@ function createIndicatorWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   indicatorWin.setIgnoreMouseEvents(true);
-  indicatorWin.setAlwaysOnTop(true, 'screen-saver');
-  indicatorWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  platform.applyOverlay(indicatorWin);
   indicatorWin.loadFile(path.join(__dirname, 'src', 'indicator.html'));
   indicatorWin.on('closed', () => { indicatorWin = null; });
 }
@@ -311,7 +311,7 @@ function createTray() {
     for (const p of [path.join(__dirname, 'assets', 'icons', 'tray-arrowTemplate.png'), path.join(__dirname, 'assets', 'icons', 'tray-arrowTemplate@2x.png')]) {
       try { if (fs.existsSync(p)) { const i = nativeImage.createFromPath(p); if (!i.isEmpty()) { img = i; break; } } } catch (_) {}
     }
-    if (!img.isEmpty()) { try { img.setTemplateImage(true); } catch (_) {} }
+    if (!img.isEmpty()) { try { if (platform.isMac) img.setTemplateImage(true); } catch (_) {} }
     tray = new Tray(img);
     tray.on('click', () => openSettingsWindow());
     updateTrayMenu();
@@ -346,9 +346,9 @@ async function helperPerms() {
 }
 
 async function getAllPerms() {
-  let screenStatus = 'unknown', micStatus = 'unknown';
-  try { screenStatus = systemPreferences.getMediaAccessStatus('screen'); } catch (_) {}
-  try { micStatus = systemPreferences.getMediaAccessStatus('microphone'); } catch (_) {}
+  // 平台适配：macOS 读 TCC 状态；Windows 返回 granted（真实限制是 UIPI，由 helper 自检）
+  const screenStatus = platform.mediaStatus('screen');
+  const micStatus = platform.mediaStatus('microphone');
   const hp = await helperPerms();
   const ax = hp.ax, sr = hp.sr, listen = hp.listen;
   const screen = screenStatus === 'granted' || sr;
@@ -359,14 +359,9 @@ async function getAllPerms() {
 
 async function requestPerm(which) {
   try {
-    if (which === 'mic' || which === 'all') { try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {} }
+    if (which === 'mic' || which === 'all') { try { await platform.askMediaAccess('microphone'); } catch (_) {} }
     if (which !== 'mic') { try { await helper.requestPerms(); } catch (_) {} }
-    if (which === 'screen') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
-    if (which === 'ax') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
-    if (which === 'listen') shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent');
-    if (which === 'all') {
-      shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
-    }
+    platform.openPermissionSettings(which);
   } catch (e) { console.error('[perms] request failed', e); }
   return getAllPerms();
 }
@@ -392,7 +387,7 @@ function initAgent() {
 async function ensurePermissionsOnStart() {
   if (!cfg.permsOnboarded) {
     try { await helper.requestPerms(); } catch (_) {}
-    if (normAsrProvider(cfg.asrProvider) !== 'none') { try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {} }
+    if (normAsrProvider(cfg.asrProvider) !== 'none') { try { await platform.askMediaAccess('microphone'); } catch (_) {} }
   }
   const p = await getAllPerms();
   console.log('[perms] status', JSON.stringify(p.raw), 'all=', p.all, 'onboarded=', cfg.permsOnboarded);
@@ -436,7 +431,7 @@ async function startService() {
       lastVoiceState = { state: 'starting', message: '语音加载中…' };
       broadcast('voice', lastVoiceState);
       (async () => {
-        try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {}
+        try { await platform.askMediaAccess('microphone'); } catch (_) {}
         if (!serviceOn) return;
         const muteMs = glow && glow.soundRemainingMs ? Math.ceil(glow.soundRemainingMs() + 250) : 0;
         if (muteMs > 0) console.log(`[voice] 启动音播放中，语音监听延后 ${muteMs}ms`);
@@ -510,6 +505,8 @@ function setupIpc() {
       modelsDir: mc.dir,
       modelsOk: mc.ok,
       modelPackage: MODEL_PKG_NAME,
+      platform: platform.platformInfo(),
+      version: app.getVersion(),
     };
   });
   // 服务开关：主窗口的「启动服务 / 停止服务」按钮
@@ -539,23 +536,15 @@ function setupIpc() {
   });
   ipcMain.handle('run:stop', () => { if (agent) agent.stop(); return { ok: true }; });
   ipcMain.handle('perm:get', async () => {
-    let screenStatus = 'unknown';
-    try { screenStatus = systemPreferences.getMediaAccessStatus('screen'); } catch (_) {}
-    let micStatus = 'unknown';
-    try { micStatus = systemPreferences.getMediaAccessStatus('microphone'); } catch (_) {}
+    const screenStatus = platform.mediaStatus('screen');
+    const micStatus = platform.mediaStatus('microphone');
     const hp = await helperPerms();
     return { screen: screenStatus, ax: hp.ax, capturePreflight: hp.sr, listen: hp.listen, mic: micStatus, helperError: hp.error };
   });
   ipcMain.handle('perm:getAll', async () => getAllPerms());
   ipcMain.handle('perm:request', async (_e, which) => requestPerm(which));
   ipcMain.handle('perm:closeWin', () => { if (permWin && !permWin.isDestroyed()) permWin.close(); });
-  ipcMain.handle('perm:open', (_e, which) => {
-    let pane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
-    if (which === 'ax') pane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
-    if (which === 'mic') pane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone';
-    if (which === 'listen') pane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent';
-    return shell.openExternal(pane);
-  });
+  ipcMain.handle('perm:open', (_e, which) => platform.openPermissionSettings(which));
 }
 
 app.whenReady().then(async () => {
@@ -613,7 +602,7 @@ app.whenReady().then(async () => {
   // dev/automation hooks
   if (process.env.DSD_DIAG) {
     setTimeout(async () => {
-      try { console.log('[diag] screen perm:', systemPreferences.getMediaAccessStatus('screen')); } catch (e) { console.log('[diag] perm err', e.message); }
+      try { console.log('[diag] screen perm:', platform.mediaStatus('screen')); } catch (e) { console.log('[diag] perm err', e.message); }
       for (let i = 0; i < 6; i++) {
         try { const info = await helper.info(process.pid, excludeOwners); console.log('[diag] info:', JSON.stringify(info).slice(0, 700)); } catch (e) { console.log('[diag] info err', e.message); }
         await new Promise((r) => setTimeout(r, 500));
