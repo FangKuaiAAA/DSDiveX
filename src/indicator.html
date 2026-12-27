@@ -95,11 +95,12 @@
     opacity: 0; transition: opacity .55s ease;
     animation: rainbow-spin 32s linear infinite;
   }
-  .sglow.s1 { inset: -2.8px; padding: 1.8px; filter: saturate(1.05); }
-  .sglow.s2 { inset: -4.6px; padding: 2.2px; filter: blur(2px); }
-  .sglow.s3 { inset: -6.8px; padding: 2.6px; filter: blur(4px); }
-  .sglow.s4 { inset: -9.2px; padding: 3.0px; filter: blur(6px); }
-  .sglow.s5 { inset: -11.6px; padding: 3.4px; filter: blur(8px); }
+  /* 光边扩散半径缩到原来的一半（inset/blur 均减半），仍保持 5 层且最里层贴框处留空 */
+  .sglow.s1 { inset: -1.4px; padding: 0.9px; filter: saturate(1.05); }
+  .sglow.s2 { inset: -2.3px; padding: 1.1px; filter: blur(1px); }
+  .sglow.s3 { inset: -3.4px; padding: 1.3px; filter: blur(2px); }
+  .sglow.s4 { inset: -4.6px; padding: 1.5px; filter: blur(3px); }
+  .sglow.s5 { inset: -5.8px; padding: 1.7px; filter: blur(4px); }
   .bar.active .sglow.s1 { opacity: .28; }
   .bar.active .sglow.s2 { opacity: .20; }
   .bar.active .sglow.s3 { opacity: .13; }
