@@ -334,7 +334,7 @@ Worker emits `final` → `VoiceService.onFinal` → `agent.submitUserInput()`:
 
 ## 9. UI Layer
 
-- **Top indicator window** (`src/indicator.html`, shown only after pressing Start Service): 270px wide (merged status bar 264px = 1.5× the original 176px), fully click-through via `setIgnoreMouseEvents(true)`, `alwaysOnTop('screen-saver')`, visible across Spaces; shows status, step count, voice state and recognized text, auto-height (180–700).
+- **Top indicator window** (`src/indicator.html`, shown only after pressing Start Service): 270px wide (status bar 264px = 1.5× the original 176px, message bubble stays 176px), fully click-through via `setIgnoreMouseEvents(true)`, `alwaysOnTop('screen-saver')`, visible across Spaces; shows status, step count, voice state and recognized text, auto-height (180–700).
 - **Rainbow glow border** (`src/rainbow-glow.html`): fullscreen transparent, click-through, doesn't steal focus; display events debounced 250ms and keyed by "display set + bounds signature" — unchanged signature means no rebuild (avoids flicker); rebuilds preserve state without replaying the entry animation.
 - **Annotation/HUD overlay** (`src/annotation.html`): fullscreen transparent and click-through, excluded from screenshots by the helper.
 - **Settings page** (`src/settings.html`): model and endpoint, ASR and hotwords (with preview), task instructions, run parameters, advanced (screenshot delay), request usage, permissions, logs, about. **No start/stop button** — runs are triggered by voice, stopped by double-pressing Esc.

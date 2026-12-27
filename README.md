@@ -334,7 +334,7 @@ worker 发 `final` → `VoiceService.onFinal` → `agent.submitUserInput()`：
 
 ## 9. UI 层
 
-- **顶部指示窗**（`src/indicator.html`，仅在「启动服务」后显示）：270px 宽（合并状态栏 264px = 原 176px 的 1.5 倍）、`setIgnoreMouseEvents(true)` 完全点击穿透、`alwaysOnTop('screen-saver')`、跨空间可见；显示状态、步数、语音状态与识别文本，可按内容自适应高度（180–700）。
+- **顶部指示窗**（`src/indicator.html`，仅在「启动服务」后显示）：270px 宽（仅状态栏 264px = 原 176px 的 1.5 倍，消息气泡宽度保持 176px 不变）、`setIgnoreMouseEvents(true)` 完全点击穿透、`alwaysOnTop('screen-saver')`、跨空间可见；显示状态、步数、语音状态与识别文本，可按内容自适应高度（180–700）。
 - **彩虹光边**（`src/rainbow-glow.html`）：全屏透明、点击穿透、不抢焦点；屏幕事件防抖 250ms 且按「屏幕集合+bounds 签名」判断，签名不变不重建（避免闪烁）；重建时保留状态不重播入场动画。
 - **标注/HUD 浮层**（`src/annotation.html`）：全屏透明点击穿透，被 helper 排除在截图之外。
 - **设置页**（`src/settings.html`）：模型与端点、ASR 与热词（含预览）、任务指令、运行参数、高级（截图延迟）、请求调用情况、权限、日志、关于。**没有「开始/终止」按钮**——运行由语音触发，停止靠双击 Esc。
