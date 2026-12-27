@@ -48,7 +48,16 @@ function normAsrProvider(v) {
 let cfg = Object.assign({}, DEFAULT_CFG);
 let helper, agent, glow, annotation, voice, tray;
 let settingsWin = null, indicatorWin = null, permWin = null;
-let lastVoiceState = { state: 'starting', message: '语音加载中…' };
+let lastVoiceState = { state: 'off', message: '服务未启动' };
+// 服务开关：App 启动后只显示主窗口；点「启动服务」才显示彩虹光边与顶部指示窗，并加载语音模型与 Agent。
+// 点「停止服务」→ 光边/指示窗/标注层全部消失，语音与 Agent 停止，只保留设置窗口。
+let serviceOn = false;
+let serviceBusy = false;
+let serviceState = { on: false, phase: 'stopped', message: '服务未启动' };
+function setServiceState(patch) {
+  serviceState = Object.assign({}, serviceState, patch);
+  broadcast('service', serviceState);
+}
 
 // 独立模型包：解压到“文档/DSDiveXMODLE/”生成 文档/DSDiveXMODLE/models/...；启动前检测该位置
 const MODEL_PKG_NAME = 'DSDiveX-models-v0.1.0-macos-arm64.zip';
@@ -150,8 +159,8 @@ function saveCfg(patch) {
   } catch (e) { console.error('save config failed', e); }
   if (agent) agent.updateConfig(cfg);
   broadcast('config', publicCfg());
-  // ASR 引擎 / Key / URL 变化：自动重启语音进程使配置生效
-  if (asrSnapshot() !== prevAsr && voice && cfg.voiceEnabled !== false && !process.env.DSD_NO_VOICE) {
+  // ASR 引擎 / Key / URL 变化：服务运行中才自动重启语音进程使配置生效
+  if (asrSnapshot() !== prevAsr && serviceOn && voice && cfg.voiceEnabled !== false && !process.env.DSD_NO_VOICE) {
     if (voiceRestartTimer) clearTimeout(voiceRestartTimer);
     try { voice.stop(); } catch (_) {}
     voiceRestartTimer = setTimeout(() => { voiceRestartTimer = null; startVoice(0); }, 1000);
@@ -199,7 +208,7 @@ async function collectHotwords(c, opts = {}) {
 }
 
 async function startVoice(muteMs) {
-  if (!voice || cfg.voiceEnabled === false) return;
+  if (!voice || cfg.voiceEnabled === false || !serviceOn) return;
   const seq = ++voiceStartSeq;
   let asr;
   try { asr = JSON.parse(asrSnapshot()); } catch (_) { asr = { provider: 'qwen3mlx', baseUrl: 'https://api.deepseek.com', apiKey: '' }; }
@@ -236,9 +245,9 @@ function openSettingsWindow() {
     return;
   }
   settingsWin = new BrowserWindow({
-    width: 990, height: 860, minWidth: 780, minHeight: 600,
-    title: 'DSDiveX · 设置',
-    backgroundColor: '#0a1020',
+    width: 1000, height: 880, minWidth: 780, minHeight: 600,
+    title: 'DSDiveX',
+    backgroundColor: '#0a0c12',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
   settingsWin.loadFile(path.join(__dirname, 'src', 'settings.html'));
@@ -265,6 +274,24 @@ function createIndicatorWindow() {
   indicatorWin.on('closed', () => { indicatorWin = null; });
 }
 
+function updateTrayMenu() {
+  if (!tray) return;
+  try {
+    tray.setToolTip('DSDiveX · ' + (serviceOn ? '服务运行中' : '服务未启动'));
+    const menu = Menu.buildFromTemplate([
+      serviceOn
+        ? { label: '停止服务', click: () => { stopService(); } }
+        : { label: '启动服务', click: () => { startService(); } },
+      { type: 'separator' },
+      { label: '打开主窗口…', click: () => openSettingsWindow() },
+      { label: '权限检查…', click: () => openPermissionsWindow(true) },
+      { type: 'separator' },
+      { label: '退出 DSDiveX', click: () => app.quit() },
+    ]);
+    tray.setContextMenu(menu);
+  } catch (_) {}
+}
+
 function createTray() {
   try {
     let img = nativeImage.createEmpty();
@@ -273,14 +300,8 @@ function createTray() {
     }
     tray = new Tray(img);
     if (img.isEmpty()) tray.setTitle('D');
-    tray.setToolTip('DSDiveX · 语音监听中');
-    const menu = Menu.buildFromTemplate([
-      { label: '打开设置…', click: () => openSettingsWindow() },
-      { label: '权限检查…', click: () => openPermissionsWindow(true) },
-      { type: 'separator' },
-      { label: '退出 DSDiveX', click: () => app.quit() },
-    ]);
-    tray.setContextMenu(menu);
+    tray.on('click', () => openSettingsWindow());
+    updateTrayMenu();
   } catch (e) { console.error('tray create failed', e); }
 }
 
@@ -289,7 +310,7 @@ function openPermissionsWindow(force) {
   permWin = new BrowserWindow({
     width: 600, height: 470, resizable: false, minimizable: false, maximizable: false,
     title: 'DSDiveX · 权限检查',
-    backgroundColor: '#0a1020',
+    backgroundColor: '#0a0c12',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   permWin.loadFile(path.join(__dirname, 'src', 'permissions.html'));
@@ -336,9 +357,25 @@ async function requestPerm(which) {
   return getAllPerms();
 }
 
-// First launch: request ALL permissions once (screen / accessibility / input monitoring / microphone);
-// if anything is still missing show the guided permissions window.
-async function onboardPermissions() {
+// ---------- 服务生命周期（主窗口顶部「启动服务 / 停止服务」） ----------
+function initAgent() {
+  if (agent) return agent;
+  agent = new Agent({
+    cfg, helper, logDir: path.join(app.getPath('userData'), 'runs'),
+    excludePid: process.pid, excludeOwners: ['Electron', 'dsdivex-mac', 'DSDiveX'],
+  });
+  agent.on('status', (s) => broadcast('status', s));
+  agent.on('log', (l) => broadcast('log', l));
+  agent.on('interjection', (i) => broadcast('interjection', i));
+  agent.on('step', (d) => broadcast('step', d));
+  agent.on('plan', (d) => broadcast('plan', d));
+  agent.on('annotate', (a) => { if (annotation) annotation.add(a); });
+  agent.on('hud', (t) => { if (annotation) annotation.hud(t); });
+  agent.on('runStart', () => { if (annotation) annotation.clear(); });
+  return agent;
+}
+
+async function ensurePermissionsOnStart() {
   if (!cfg.permsOnboarded) {
     try { await helper.requestPerms(); } catch (_) {}
     try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {}
@@ -347,10 +384,80 @@ async function onboardPermissions() {
   console.log('[perms] status', JSON.stringify(p.raw), 'all=', p.all, 'onboarded=', cfg.permsOnboarded);
   if (p.all) {
     if (!cfg.permsOnboarded) saveCfg({ permsOnboarded: true });
-  } else {
+  } else if (serviceOn) {
     openPermissionsWindow();
   }
   if (process.env.DSD_SHOW_PERMS) openPermissionsWindow(true);
+}
+
+// 启动服务：显示彩虹光边（入场动画+启动音不变）与顶部指示窗，并加载语音模型与 Agent
+async function startService() {
+  if (serviceOn) {
+    if (serviceBusy) return { ok: true, on: true, busy: true };
+    return { ok: true, on: true };
+  }
+  serviceBusy = true;
+  console.log('[service] 启动服务…');
+  try {
+    if (!helper) helper = new NativeHelper();
+    try { helper.start(); } catch (e) { console.error('[service] helper start failed:', e && e.message || e); }
+    if (!glow) glow = new GlowWindow({ log: (m) => console.log('[glow]', m), onWindowsChanged: ensureDock });
+    if (!annotation) annotation = new AnnotationWindow({ log: (m) => console.log('[annotation]', m) });
+    serviceOn = true;
+    setServiceState({ on: true, phase: 'starting', message: '正在启动服务…' });
+    updateTrayMenu();
+    // 先显示光边（含入场动画 + 启动音）与顶部指示窗
+    glow.create();
+    glow.show();
+    createIndicatorWindow();
+    // Agent 就绪
+    initAgent();
+    agent.updateConfig(cfg);
+    agent.setStatus({ state: 'idle', message: '说一句话开始，或双击 Esc 停止当前任务', step: 0, maxSteps: Number(cfg.maxSteps) || 50, finalMessage: '' });
+    // 首次启动的权限申请（缺失时弹出权限检查窗，不阻塞服务启动）
+    ensurePermissionsOnStart().catch((e) => console.error('[perms] check failed', e));
+    // 语音模型加载（启动音播放期间不监听麦克风，把剩余时长交给 worker 延后开流）
+    if (cfg.voiceEnabled !== false && !process.env.DSD_NO_VOICE) {
+      lastVoiceState = { state: 'starting', message: '语音加载中…' };
+      broadcast('voice', lastVoiceState);
+      (async () => {
+        try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {}
+        if (!serviceOn) return;
+        const muteMs = glow && glow.soundRemainingMs ? Math.ceil(glow.soundRemainingMs() + 250) : 0;
+        if (muteMs > 0) console.log(`[voice] 启动音播放中，语音监听延后 ${muteMs}ms`);
+        try { await startVoice(muteMs); } catch (e) { console.error('voice start failed', e); }
+      })();
+    } else {
+      lastVoiceState = { state: 'off', message: '语音已关闭' };
+      broadcast('voice', lastVoiceState);
+    }
+    setServiceState({ on: true, phase: 'running', message: '服务运行中' });
+    console.log('[service] 服务已启动：光边/指示窗已显示，语音模型与 Agent 加载中');
+    return { ok: true, on: true };
+  } finally {
+    serviceBusy = false;
+  }
+}
+
+// 停止服务：光边 / 指示窗 / 标注层全部消失，语音与 Agent 停止，只保留设置窗口
+async function stopService() {
+  if (!serviceOn) return { ok: true, on: false };
+  console.log('[service] 停止服务…');
+  serviceOn = false;
+  voiceStartSeq++;
+  if (voiceRestartTimer) { clearTimeout(voiceRestartTimer); voiceRestartTimer = null; }
+  try { if (voice) voice.stop(); } catch (_) {}
+  lastVoiceState = { state: 'off', message: '服务已停止' };
+  broadcast('voice', lastVoiceState);
+  try { if (agent) agent.stop(); } catch (_) {}
+  try { if (annotation) annotation.destroy(); } catch (_) {}
+  try { if (glow) glow.stop(); } catch (_) {}
+  if (indicatorWin && !indicatorWin.isDestroyed()) { try { indicatorWin.destroy(); } catch (_) {} indicatorWin = null; }
+  if (agent) { try { agent.setStatus({ state: 'idle', message: '服务未启动', step: 0, finalMessage: '' }); } catch (_) {} }
+  setServiceState({ on: false, phase: 'stopped', message: '服务已停止' });
+  updateTrayMenu();
+  console.log('[service] 服务已停止（只保留设置窗口）');
+  return { ok: true, on: false };
 }
 
 function setupIpc() {
@@ -380,15 +487,20 @@ function setupIpc() {
   ipcMain.handle('runtime:get', () => {
     const mc = checkLocalModels();
     return {
-      status: agent ? agent.statusObj : { state: 'idle', message: '待机' },
+      status: agent ? agent.statusObj : { state: 'idle', message: serviceOn ? '待机' : '服务未启动' },
       running: agent ? agent.running : false,
       interjections: agent ? agent.interjections.slice() : [],
       voice: lastVoiceState,
+      service: serviceState,
       modelsDir: mc.dir,
       modelsOk: mc.ok,
       modelPackage: MODEL_PKG_NAME,
     };
   });
+  // 服务开关：主窗口的「启动服务 / 停止服务」按钮
+  ipcMain.handle('svc:get', () => serviceState);
+  ipcMain.handle('svc:start', async () => startService());
+  ipcMain.handle('svc:stop', async () => stopService());
   ipcMain.handle('interject', (_e, text) => {
     if (!agent) return { ok: false, count: 0 };
     return agent.addInterjection(text);
@@ -423,7 +535,7 @@ function setupIpc() {
 
 app.whenReady().then(async () => {
   loadCfg();
-  // 软件启动前检测指定位置的独立模型包（userData/models）
+  // 启动时只显示主窗口；不创建光边/指示窗，不启动语音模型与 Agent，等用户点「启动服务」。
   const mcStart = checkLocalModels();
   if (mcStart.ok) {
     console.log(`[models] 启动前检测：已在 ${mcStart.dir} 找到本地语音模型`);
@@ -436,7 +548,6 @@ app.whenReady().then(async () => {
   const excludeOwners = ['Electron', 'dsdivex-mac', 'DSDiveX'];
 
   helper = new NativeHelper();
-  helper.start();
   helper.onEvent((ev) => {
     if (ev && ev.event === 'double_esc') {
       if (agent && agent.running) {
@@ -448,35 +559,14 @@ app.whenReady().then(async () => {
     }
   });
 
-  agent = new Agent({
-    cfg, helper, logDir: path.join(app.getPath('userData'), 'runs'),
-    excludePid: process.pid, excludeOwners,
-  });
-
-  annotation = new AnnotationWindow({ log: (m) => console.log('[annotation]', m) });
-
-  // 全屏彩虹光边：启动即显示并播放进入动画+音效，整个运行期间一直显示，退出才消失
-  glow = new GlowWindow({ log: (m) => console.log('[glow]', m), onWindowsChanged: ensureDock });
-  glow.create();
-  glow.show();
-
-  agent.on('status', (s) => broadcast('status', s));
-  agent.on('log', (l) => broadcast('log', l));
-  agent.on('interjection', (i) => broadcast('interjection', i));
-  agent.on('step', (d) => broadcast('step', d));
-  agent.on('plan', (d) => broadcast('plan', d));
-  agent.on('annotate', (a) => { if (annotation) annotation.add(a); });
-  agent.on('hud', (t) => { if (annotation) annotation.hud(t); });
-  agent.on('runStart', () => { if (annotation) annotation.clear(); });
-
-  // Voice input: continuous listening at startup; final transcript == user input (goal/interjection)
+  // Voice input: worker starts only after 启动服务; final transcript == user input (goal/interjection)
   voice = new VoiceService({
     modelsDir: localModelsDir(),
     log: (m, level) => { try { if (agent) agent.log(m, level); else console.log(m); } catch (_) {} },
-    onState: (s) => { lastVoiceState = s; broadcast('voice', s); },
+    onState: (s) => { if (!serviceOn && s.state !== 'off') return; lastVoiceState = s; broadcast('voice', s); },
     onFinal: (text, meta) => {
       const t = String(text || '').trim();
-      if (!t || !agent) return;
+      if (!t || !agent || !serviceOn) return;
       broadcast('voice', { state: 'listening', lastText: t });
       if (process.env.DSD_VOICE_DRYRUN) { console.log('[voice] dry-run 识别结果：' + t); return; }
       try { agent.log(`[语音] ${t}`, 'user'); } catch (_) {}
@@ -485,23 +575,11 @@ app.whenReady().then(async () => {
   });
 
   setupIpc();
-  createIndicatorWindow();
   createTray();
   ensureDock();
+  openSettingsWindow();
 
-  onboardPermissions().catch((e) => console.error('[perms] onboard failed', e));
-
-  if (cfg.voiceEnabled !== false && !process.env.DSD_NO_VOICE) {
-    (async () => {
-      try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {}
-      // 启动音播放期间不监听麦克风：把剩余时长交给语音 worker 延后开流，避免录到启动音自我触发
-      const muteMs = glow && glow.soundRemainingMs ? Math.ceil(glow.soundRemainingMs() + 250) : 0;
-      if (muteMs > 0) console.log(`[voice] 启动音播放中，语音监听延后 ${muteMs}ms`);
-      try { startVoice(muteMs); } catch (e) { console.error('voice start failed', e); }
-    })();
-  }
-
-  console.log('[main] ready. userData =', app.getPath('userData'));
+  console.log('[main] ready（仅主窗口；点「启动服务」后才显示光边/指示窗并加载语音模型与 Agent）. userData =', app.getPath('userData'));
 
   // dev/automation hooks
   if (process.env.DSD_DIAG) {
@@ -517,10 +595,11 @@ app.whenReady().then(async () => {
   if (process.env.DSD_AUTOSTART) {
     setTimeout(async () => {
       if (process.env.DSD_AUTOSTART === 'mock') saveCfg({ mock: true });
+      await startService();
       if (process.env.DSD_TEST_INTERJECT) {
-        setTimeout(() => { agent.addInterjection('测试插话：先检查一下封签再确认'); }, 700);
+        setTimeout(() => { if (agent) agent.addInterjection('测试插话：先检查一下封签再确认'); }, 700);
       }
-      await agent.run();
+      if (agent) await agent.run();
       if (process.env.DSD_EXIT_AFTER) setTimeout(() => app.quit(), 500);
     }, 1800);
   }

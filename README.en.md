@@ -171,16 +171,16 @@ The model **does not receive a video stream**. Each round sends only "current sc
 
 Order inside `app.whenReady()`:
 
-1. **Load config** via `loadCfg()`: `app.getPath('userData')/config.json` (packaged: `~/Library/Application Support/dsdivex-mac/config.json`, mode 0600), and migrate old defaults (steps 25→50, screenshot delay 300/200ms→100ms only if the user never set it manually, old ASR provider normalized to `qwen3mlx`, etc.).
-2. **Check local models before starting**: check the 9 required files under `~/Documents/DSDiveXMODLE/models/` (`Qwen3-ASR-0.6B-bf16/*` + `silero_vad.onnx`). If missing, **do not start the local voice worker** and broadcast the error to the UI.
-3. **Start the Swift helper** (`NativeHelper.start()`, stdio JSON-lines protocol) and subscribe to async events (`double_esc`).
-4. Create the `Agent` and wire `status / log / step / plan / annotate / hud / interjection` events to windows and overlays.
-5. **Create and show the rainbow glow border** (entry animation + chime on launch, present for the whole session).
-6. Create the **top indicator window** (180px wide, click-through, auto-height), the **tray**, and restore the Dock icon.
-7. **Permission onboarding**: first launch requests all permissions (screen recording / accessibility / input monitoring / microphone); show the guide if any is missing.
-8. **Start voice**: request the microphone first; pass the remaining duration of the glow startup chime as `--mute-ms` to the worker, **so the chime cannot self-trigger VAD**.
-   - Local mode also **re-scans installed apps**, assembles hotword context, and sends it with `--hotwords`.
-
+1. **Load config** via `loadCfg()`: `app.getPath('userData')/config.json` (packaged: `~/Library/Application Support/dsdivex-mac/config.json`, mode 0600), then migrate old defaults (max steps 25→50, screenshot delay 300/200ms→100ms only if the user never set it manually, old ASR provider normalized to `qwen3mlx`, etc.).
+2. **Open the main window only** (settings/control window with the 「启动服务 / 停止服务」 button at the top): **no glow border, no top indicator, no voice model and no Agent yet** — only the local model location is checked and shown in the UI.
+3. First press of **启动服务 (Start Service)** in the top-right of the main window (`svc:start`):
+   - Start the Swift helper (`NativeHelper.start()`, stdio JSON-lines protocol) and subscribe to async events (`double_esc`);
+   - Create the `Agent` and wire `status / log / step / plan / annotate / hud / interjection` events;
+   - Build and show the **rainbow glow border** (intro animation + startup chime, visuals/audio unchanged);
+   - Create the **top indicator** (180px wide, click-through, auto-height; the circular logo at its top is unchanged);
+   - **Permission onboarding**: first launch requests all permissions (screen recording / accessibility / input monitoring / microphone); show the guide if any is missing (non-blocking);
+   - **Start voice**: request the microphone first; pass the remaining duration of the glow startup chime as `--mute-ms` to the worker, **so the chime cannot self-trigger VAD**; in local mode installed apps are **re-scanned** to assemble the hotword context passed via `--hotwords`.
+4. Press **停止服务 (Stop Service)** (`svc:stop`): stop the voice worker (release the microphone), stop any running Agent task, clear the annotation overlay, close and destroy the rainbow glow (stops the chime; the intro replays on the next start) and the top indicator; **only the settings window remains**. The tray menu also offers start/stop and open main window.
 ---
 
 ## 4. One Agent Loop (Core)
@@ -335,7 +335,7 @@ Worker emits `final` → `VoiceService.onFinal` → `agent.submitUserInput()`:
 
 ## 9. UI Layer
 
-- **Top indicator window** (`src/indicator.html`): 180px wide, fully click-through via `setIgnoreMouseEvents(true)`, `alwaysOnTop('screen-saver')`, visible across Spaces; shows status, step count, voice state and recognized text, auto-height (180–700).
+- **Top indicator window** (`src/indicator.html`, shown only after pressing Start Service): 180px wide, fully click-through via `setIgnoreMouseEvents(true)`, `alwaysOnTop('screen-saver')`, visible across Spaces; shows status, step count, voice state and recognized text, auto-height (180–700).
 - **Rainbow glow border** (`src/rainbow-glow.html`): fullscreen transparent, click-through, doesn't steal focus; display events debounced 250ms and keyed by "display set + bounds signature" — unchanged signature means no rebuild (avoids flicker); rebuilds preserve state without replaying the entry animation.
 - **Annotation/HUD overlay** (`src/annotation.html`): fullscreen transparent and click-through, excluded from screenshots by the helper.
 - **Settings page** (`src/settings.html`): model and endpoint, ASR and hotwords (with preview), task instructions, run parameters, advanced (screenshot delay), request usage, permissions, logs, about. **No start/stop button** — runs are triggered by voice, stopped by double-pressing Esc.

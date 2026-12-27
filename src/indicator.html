@@ -4,17 +4,33 @@
 <meta charset="utf-8">
 <title>DSDiveX 运行指示</title>
 <style>
+  :root {
+    --text: #f5f5f7;
+    --text-2: rgba(235, 235, 245, .66);
+    --text-3: rgba(235, 235, 245, .42);
+    --accent: #0a84ff;
+    --green: #30d158;
+    --orange: #ff9f0a;
+    --red: #ff453a;
+    --stroke: rgba(255, 255, 255, .1);
+    --fill: rgba(255, 255, 255, .07);
+  }
   html, body {
     margin: 0; padding: 0; width: 100%; height: auto; min-height: 100%;
     background: transparent; overflow: visible; user-select: none; -webkit-user-select: none; pointer-events: none;
   }
   * { box-sizing: border-box; }
   #card {
-    width: 180px; min-height: 180px; height: auto; border-radius: 22px;
-    background: rgba(9, 18, 34, .88); border: 1.5px solid rgba(70, 110, 165, .75);
-    box-shadow: 0 8px 24px rgba(0,0,0,.42); padding: 8px 12px 11px;
-    display: flex; flex-direction: column; gap: 5px;
-    color: #e8eefc; font: 11px/1.45 -apple-system, "PingFang SC", sans-serif;
+    width: 180px; min-height: 180px; height: auto; border-radius: 24px;
+    background: linear-gradient(180deg, rgba(34, 38, 50, .82), rgba(20, 22, 30, .86));
+    border: 1px solid var(--stroke);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .12);
+    padding: 8px 12px 12px;
+    display: flex; flex-direction: column; gap: 6px;
+    color: var(--text);
+    font: 11px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    letter-spacing: .005em;
   }
   /* 顶部小圆形图标区（圆形图标，放大到 200%） */
   .badge { display: flex; justify-content: center; align-items: center; padding: 0 0 2px; }
@@ -24,50 +40,64 @@
     display: flex; align-items: center; justify-content: center; flex: none;
   }
   .icon-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .top { display: flex; align-items: center; gap: 6px; }  .dot { width: 8px; height: 8px; border-radius: 50%; background: #64748b; flex: none; }
-  .dot.planning, .dot.resetting { background: #fbbf24; }
-  .dot.running { background: #38bdf8; box-shadow: 0 0 0 3px rgba(56,189,248,.22); }
-  .dot.done { background: #22c55e; }
-  .dot.error { background: #ef4444; }
-  .dot.stopped { background: #94a3b8; }
-  #state { font-weight: 800; font-size: 12px; line-height: 1.25; min-width: 0; }
-  #step { margin-left: auto; color: #38bdf8; font-weight: 700; font-variant-numeric: tabular-nums; font-size: 10px; }
-  #voice { display: flex; align-items: center; gap: 6px; color: #93c5fd; font-size: 10px; min-height: 15px; }
+
+  .top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; flex: none;
+    transition: background-color .25s ease, box-shadow .25s ease; }
+  .dot.planning, .dot.resetting { background: var(--orange); box-shadow: 0 0 0 3px rgba(255, 159, 10, .18); }
+  .dot.running { background: var(--accent); box-shadow: 0 0 0 3px rgba(10, 132, 255, .24); }
+  .dot.done { background: var(--green); box-shadow: 0 0 0 3px rgba(48, 209, 88, .18); }
+  .dot.error { background: var(--red); box-shadow: 0 0 0 3px rgba(255, 69, 58, .18); }
+  .dot.stopped { background: #8e8e93; }
+  #state { font-weight: 650; font-size: 12px; line-height: 1.25; letter-spacing: -.01em; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #step { margin-left: auto; flex: none; color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums;
+    font-size: 10px; background: var(--fill); border-radius: 999px; padding: 1px 6px; }
+
+  #voice { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 10px; min-height: 15px; }
   #bars { display: inline-flex; align-items: center; gap: 2px; height: 12px; flex: none; }
-  #bars i { display: block; width: 2.5px; border-radius: 2px; background: #38bdf8; height: 4px; opacity: .55; }
+  #bars i { display: block; width: 2.5px; border-radius: 2px; background: var(--accent); height: 4px; opacity: .55; }
   #voice.speaking #bars i { opacity: 1; animation: bar 0.66s ease-in-out infinite alternate; }
   #voice.speaking #bars i:nth-child(2) { animation-delay: .12s; }
   #voice.speaking #bars i:nth-child(3) { animation-delay: .24s; }
   #voice.speaking #bars i:nth-child(4) { animation-delay: .36s; }
-  #voice.transcribing #bars i { opacity: 1; background: #fbbf24; animation: bar 0.5s ease-in-out infinite alternate; }
+  #voice.transcribing #bars i { opacity: 1; background: var(--orange); animation: bar 0.5s ease-in-out infinite alternate; }
   #voice.transcribing #bars i:nth-child(2) { animation-delay: .1s; }
   #voice.transcribing #bars i:nth-child(3) { animation-delay: .2s; }
   #voice.transcribing #bars i:nth-child(4) { animation-delay: .3s; }
   @keyframes bar { from { height: 3px; } to { height: 11px; } }
   #voiceText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
   /* 用户说的话：完整显示，不截断、不限行数 */
   #userBlock {
-    display: none; background: rgba(56,189,248,.10); border: 1px solid rgba(56,189,248,.28);
-    border-radius: 9px; padding: 5px 7px;
+    display: none; background: rgba(10, 132, 255, .12); border: 1px solid rgba(10, 132, 255, .28);
+    border-radius: 10px; padding: 5px 7px;
   }
   #userBlock.on { display: block; }
-  #userLabel { color: #7dd3fc; font-size: 9px; font-weight: 700; letter-spacing: .3px; margin-bottom: 1px; }
+  #userLabel { color: #6cb6ff; font-size: 9px; font-weight: 700; letter-spacing: .04em; margin-bottom: 1px; }
   #userText {
-    color: #e0f2fe; font-size: 11px; font-weight: 600; line-height: 1.45;
+    color: #e8f3ff; font-size: 11px; font-weight: 600; line-height: 1.45;
     white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
     max-height: none; overflow: visible;
   }
   /* 模型最终输出：完整显示 */
   #say {
-    display: none; color: #a7f3d0; font-size: 10.5px; font-weight: 700; line-height: 1.45;
+    display: none; color: #9ae6ad; font-size: 10.5px; font-weight: 600; line-height: 1.45;
     white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
   }
   #say.on { display: block; }
   #msg {
-    color: #8ea5c9; font-size: 10px; overflow: hidden; word-break: break-word;
+    color: var(--text-3); font-size: 10px; overflow: hidden; word-break: break-word; line-height: 1.45;
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
   }
-  #flash { height: 13px; font-size: 10px; color: #6ee7b7; font-weight: 700; overflow: hidden; white-space: nowrap; flex: none; }
+  #flash { height: 13px; font-size: 10px; color: #5ee08a; font-weight: 650; overflow: hidden; white-space: nowrap; flex: none; letter-spacing: .01em; }
+
+  @media (prefers-reduced-motion: reduce) {
+    #voice.speaking #bars i, #voice.transcribing #bars i { animation: none; opacity: 1; height: 7px; }
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    #card { background: #14161d; }
+  }
 </style>
 </head>
 <body>
@@ -120,7 +150,7 @@
 
   function flash(text, color) {
     $('flash').textContent = text;
-    $('flash').style.color = color || '#6ee7b7';
+    $('flash').style.color = color || '#5ee08a';
     if (flashTimer) clearTimeout(flashTimer);
     flashTimer = setTimeout(() => { $('flash').textContent = ''; }, 2200);
   }
@@ -145,9 +175,9 @@
     const msgDup = finalNow && s.message === s.finalMessage;
     $('msg').textContent = msgDup ? '' : (s.message || '');
     $('msg').style.display = (msgDup || !s.message) ? 'none' : '';
-    if (st === 'done') flash('完成', '#6ee7b7');
-    if (st === 'error') flash('出错了', '#fca5a5');
-    if (st === 'stopped') flash('已停止', '#94a3b8');
+    if (st === 'done') flash('完成', '#5ee08a');
+    if (st === 'error') flash('出错了', '#ff7a70');
+    if (st === 'stopped') flash('已停止', '#98989f');
     syncSize();
   }
   function applyVoice(v) {
@@ -165,9 +195,9 @@
     const stText = textMap[v.state] || v.message || '';
     $('voiceText').textContent = stText;
     $('voiceText').title = stText;
-    if (v.state === 'speaking') flash('聆听中…', '#38bdf8');
-    if (v.state === 'transcribing') flash('识别中…', '#fbbf24');
-    if (v.state === 'error') flash(v.message || '语音错误', '#fca5a5');
+    if (v.state === 'speaking') flash('聆听中…', '#6cb6ff');
+    if (v.state === 'transcribing') flash('识别中…', '#ffb340');
+    if (v.state === 'error') flash(v.message || '语音错误', '#ff7a70');
     syncSize();
   }
   window.dsapi.onStatus(applyStatus);
