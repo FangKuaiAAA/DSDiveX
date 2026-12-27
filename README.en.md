@@ -203,7 +203,7 @@ Each round, `executionStep()`:
 3. **Pick context images (max 2)**:
    - Image 1 = current screenshot;
    - Image 2 = **screenshot from before the last real action**. If the previous round was an empty call / pure wait (no action taken), keep walking back, skipping all no-action rounds, until the most recent round with a real action is found.
-     (Every stored screenshot carries an `acted` flag; empty output, pure `wait`, parse failure, and aborted rounds are `false`; history capacity 20.)
+     (Every stored screenshot carries an `acted` flag; empty output, parse failure, and aborted rounds are `false`; history capacity 20.)
 4. **Build the prompt** with `buildExecText()`, split into two blocks:
    - **Static text** (`execRules()` system rules + tool table, **~8216 chars, identical every round**);
    - **Dynamic text** (goal and user interjections — all kept, same priority, newest intent first — plus optional plan, app changes, action history sliding window (last 24 / ~3600 chars), environment data, normalized mouse coordinates, last result, warnings).
@@ -267,7 +267,6 @@ Written to `~/Library/Application Support/dsdivex-mac/runs/run-<timestamp>.json`
 | `hotkey <modifier>+<letter>` | Shortcut: 1–2 modifiers (`cmd`/`ctrl`/`alt`/`shift`) + a single letter, e.g. `hotkey cmd+shift+s`; **prefer shortcuts** |
 | `finder <path>` | Open a path in Finder (directory → Finder window; file → reveal & select; supports `~` and absolute paths), e.g. `finder ~/Desktop` |
 | `annotate X Y "≤9 chars"` / `hud "≤9 chars"` | On-screen annotation / transient toast (**fewer than 10 characters**; required for user messages, no plain text replies) |
-| `wait [ms≤400]` | Take no action this round; wait for UI change |
 | `done <message>` / `fail <reason>` | Finish (must be on its own final line; message/reason **fewer than 10 characters**) |
 
 ### Event-driven wait
@@ -286,7 +285,7 @@ After each action tool, the helper runs `waitForChange()` (`WAIT_SPEC`: max 400m
 - **macOS window operations**: double-click title bar = fullscreen; top-left **first dot from the left = close**, **second = minimize** (dots are gray when the window is unfocused — **judge by position, not color**); prefer `win` tools, fall back to clicking if they fail.
 - **"Closed" signals**: button changes from highlighted to gray/white/transparent, **or** the related options list disappears (e.g. Wi-Fi, Bluetooth) — **either one** means closed.
 - **Single-execution rule**: if an operation produces no change, wait for the next round; **never execute any operation (click, control, input, shortcut etc.) more than once** — if it had no effect, wait and re-read the screen or switch to a different new method.
-- **Wait strategy**: if clicking an ordinary control leaves the UI unchanged, wait first (blank line/wait); **3 consecutive empty/wait rounds** (loading rounds excluded) with no change → do not repeat the operation, switch to a different new method; web page loads / app launches / Spotlight animations wait **up to 5 rounds**; never execute any operation while waiting.
+- **Wait strategy**: to wait, just reply with a blank line this round (there is no `wait` tool); if clicking an ordinary control leaves the UI unchanged, wait first (blank line); **3 consecutive empty/wait rounds** (loading rounds excluded) with no change → do not repeat the operation, switch to a different new method; web page loads / app launches / Spotlight animations wait **up to 5 rounds**; never execute any operation while waiting.
 - **Search**: if the user says "搜/找/查" (search/find/look up), start with `spotlight "keyword"`; Spotlight has an intro animation, wait one round after calling it; single-click apps, **double-click** files/folders; never retry something already open.
 - **Default browser**: Safari.
 - **Completion criteria**: tasks where the page shows completion features (content/title/target entry appears) → **`done` immediately** once confirmed; tasks with no success prompt at all → treat as done as soon as the actions are performed, don't wait for a prompt that never comes.
