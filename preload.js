@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('dsapi', {
   stopService: () => ipcRenderer.invoke('svc:stop'),
   stopRun: () => ipcRenderer.invoke('run:stop'),
   interject: (text) => ipcRenderer.invoke('interject', text),
+  sendInput: (text) => ipcRenderer.invoke('chat:send', text),
   getPermissions: () => ipcRenderer.invoke('perm:get'),
   openPermission: (which) => ipcRenderer.invoke('perm:open', which),
   getAllPermissions: () => ipcRenderer.invoke('perm:getAll'),

@@ -1,7 +1,7 @@
 <h1 align="center">DSDiveX</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.4.0-blue?style=for-the-badge" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.4.1-blue?style=for-the-badge" alt="version">
   <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/macOS-arm64-1f1f1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-orange?style=for-the-badge" alt="Apple Silicon">
@@ -53,7 +53,7 @@ For example: "Open my GitHub and find my latest repository" ----- DSDiveX launch
 
  **Built on DeepSeek LLM calls with thinking disabled, which respond extremely fast.**
  
-- Version: `0.4.0`
+- Version: `0.4.1`
 - Platform: macOS (Apple Silicon / arm64), Electron 38 + Swift native helper + Python voice worker
 (Only these for now — just for now)
 - Honest note: this project has just reached its third version and some features may still be rough -- I will keep optimizing speed, improving the UI, adding Windows support, multilingual support……… plus more modes and features. I hope it has a bright long-term future!
@@ -691,6 +691,15 @@ The packaging script ad-hoc signs the app (`com.dsdivex.mac`); it is not notariz
 **Compatibility, docs and installer**
 - Minimum macOS 13; a failed permission check shows "检测失败" and the reason instead of falsely saying "not granted"; Finder (访达) is included in installed apps and pinned first in voice hotwords.
 - Version **0.4.0**; the feature descriptions in `README.md` / `README.en.md` were rewritten to match the current app; the full prompt snapshot was updated; `DSDiveX.app` and `DSDiveX.dmg` were rebuilt.
+
+---
+
+## Changelog Addendum (2026-12-27, 0.4.1)
+
+- **Typed chat**: the Overview page of the main window now has an input box and a Send button (Enter in the input also sends). While the service is running, text can be submitted directly: when idle it starts a new task, and while running it joins the current task as an interjection. The input and Send button are disabled while the service is not started.
+- **No-voice mode (experimental)**: the recognition engine under Voice & Hotwords gains "No voice mode (use by typing) (experimental)". With it selected, starting the service does not load the speech model, does not start the voice process and does not ask for the microphone; the ASR Key / Base URL fields and hotword inputs are disabled. Switching back to the local or cloud engine and saving restores voice listening while the service is running.
+- **Custom request parameters (experimental)**: a text box at the bottom of Model & Endpoint takes a JSON object that is added to every model request body: same-name keys override defaults, and a value of `null` removes that default field (such as DeepSeek's `thinking`); `messages` / `stream` / `stream_options` stay fixed. Use it for other models and for parameters that disable thinking. Invalid JSON shows an error on save and is not saved; both execution and planning requests include these parameters.
+- Version **0.4.1**.
 
 ---
 

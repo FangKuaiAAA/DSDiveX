@@ -1,7 +1,7 @@
 <h1 align="center">DSDiveX</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.4.0-blue?style=for-the-badge" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.4.1-blue?style=for-the-badge" alt="version">
   <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/macOS-arm64-1f1f1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-orange?style=for-the-badge" alt="Apple Silicon">
@@ -54,7 +54,7 @@
 
  **利用 DeepSeek 的 LLM 调用关闭思考后响应极快的优势构建。**
 
-- 版本：`0.4.0`
+- 版本：`0.4.1`
 - 平台：macOS（Apple Silicon / arm64），Electron 38 + Swift 原生 helper + Python 语音 worker
 （暂时仅支持这些，只是暂时）
 - 诚实说明：此项目目前刚做出第四个版本，可能部分功能还未完善--我将继续优化速度，改善UI界面，适配Windows，多语言支持………还有更多的模式，更多的功能，我希望ta将来有长远的发展前景！
@@ -699,6 +699,15 @@ npm start                         # = electron .
 **兼容、文档与安装包**
 - 最低支持 macOS 13；权限检测失败会显示检测失败及原因，不再误报未授权；访达/Finder 加入已安装列表并置顶语音热词。
 - 版本号 **0.4.0**；`README.md` / `README.en.md` 的说明按当前功能重写；更新完整提示词快照；重新打包 `DSDiveX.app` 与 `DSDiveX.dmg`。
+
+---
+
+## 更新日志补充（2026-12-27，0.4.1）
+
+- **键入对话**：主窗口概览页新增输入框与「发送」按钮（输入框内按回车也可发送）。服务运行时可直接键入提交：空闲时作为新任务开始，运行中键入的内容会作为插话并入当前任务；服务未启动时输入框与发送按钮为禁用状态。
+- **无语音模式（实验性）**：「语音与热词」的识别引擎新增「无语音模式（通过键入使用）（实验性）」。选用后启动服务不加载语音模型、不启动语音进程、不申请麦克风；ASR Key / Base URL 与热词相关输入自动禁用。切回本地或云端引擎并保存后，服务运行中会自动恢复语音监听。
+- **自定义调用参数（实验性）**：「模型与端点」页底部新增文本框，按 JSON 对象填写并附加到每次模型请求体：同名键覆盖默认值，值为 `null` 则移除该默认字段（如 DeepSeek 默认的 `thinking`），`messages` / `stream` / `stream_options` 固定不可改；用于接入其他模型以及填写关闭思考等接入参数。格式错误时保存会提示错误且不保存；执行与规划请求都会带上这些参数。
+- 版本号 **0.4.1**。
 
 ---
 

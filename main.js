@@ -27,6 +27,7 @@ const DEFAULT_CFG = {
   planMaxTokens: 1600,
   planEnabled: false, // 首次规划调用（额外 1 次带图请求）默认关闭，直接进入执行循环
   temperature: 0,
+  customParams: '', // 自定义调用参数（JSON 文本，合并进每次模型请求）
   mock: false,
   voiceEnabled: true,
   // 语音识别：qwen3mlx=本地 Qwen3-ASR-0.6B（MLX，默认）；deepseek=云端 DeepSeek ASR（/v1/tools/asr）；sensevoice=本地旧模型
@@ -41,8 +42,10 @@ const DEFAULT_CFG = {
 };
 
 function normAsrProvider(v) {
-  // 仅保留本地 Qwen3-ASR（MLX）与云端 DeepSeek ASR；旧值 local / sensevoice 一律迁移到 Qwen3-ASR
-  return String(v || '').toLowerCase() === 'deepseek' ? 'deepseek' : 'qwen3mlx';
+  // 本地 Qwen3-ASR（MLX）/ 云端 DeepSeek ASR / 无语音模式（none，键入使用）；旧值 local / sensevoice 一律迁移到 Qwen3-ASR
+  const t = String(v || '').toLowerCase();
+  if (t === 'none') return 'none';
+  return t === 'deepseek' ? 'deepseek' : 'qwen3mlx';
 }
 
 let cfg = Object.assign({}, DEFAULT_CFG);
@@ -141,6 +144,7 @@ function saveCfg(patch) {
   if (patch && Object.prototype.hasOwnProperty.call(patch, 'settleMs')) next.settleMsUserSet = true;
   const t = Number(next.temperature);
   next.temperature = Number.isFinite(t) ? t : 0;
+  next.customParams = String(next.customParams == null ? '' : next.customParams).slice(0, 8000);
   next.mock = !!next.mock;
   next.planEnabled = !!next.planEnabled;
   next.voiceEnabled = next.voiceEnabled !== false;
@@ -159,12 +163,20 @@ function saveCfg(patch) {
   } catch (e) { console.error('save config failed', e); }
   if (agent) agent.updateConfig(cfg);
   broadcast('config', publicCfg());
-  // ASR 引擎 / Key / URL 变化：服务运行中才自动重启语音进程使配置生效
-  if (asrSnapshot() !== prevAsr && serviceOn && voice && cfg.voiceEnabled !== false && !process.env.DSD_NO_VOICE) {
-    if (voiceRestartTimer) clearTimeout(voiceRestartTimer);
-    try { voice.stop(); } catch (_) {}
-    voiceRestartTimer = setTimeout(() => { voiceRestartTimer = null; startVoice(0); }, 1000);
-    console.log('[voice] 配置变化，已重启语音监听');
+  // ASR 引擎 / Key / URL 变化：服务运行中才自动重启语音进程使配置生效；无语音模式则关闭语音进程
+  if (asrSnapshot() !== prevAsr && serviceOn) {
+    if (voiceRestartTimer) { clearTimeout(voiceRestartTimer); voiceRestartTimer = null; }
+    if (normAsrProvider(cfg.asrProvider) === 'none' || cfg.voiceEnabled === false || process.env.DSD_NO_VOICE) {
+      voiceStartSeq++;
+      try { if (voice) voice.stop(); } catch (_) {}
+      lastVoiceState = { state: 'off', message: normAsrProvider(cfg.asrProvider) === 'none' ? '无语音模式（键入）' : '语音已关闭' };
+      broadcast('voice', lastVoiceState);
+      console.log('[voice] 已关闭语音监听（' + lastVoiceState.message + '）');
+    } else if (voice) {
+      try { voice.stop(); } catch (_) {}
+      voiceRestartTimer = setTimeout(() => { voiceRestartTimer = null; startVoice(0); }, 1000);
+      console.log('[voice] 配置变化，已重启语音监听');
+    }
   }
   return publicCfg();
 }
@@ -208,7 +220,7 @@ async function collectHotwords(c, opts = {}) {
 }
 
 async function startVoice(muteMs) {
-  if (!voice || cfg.voiceEnabled === false || !serviceOn) return;
+  if (!voice || cfg.voiceEnabled === false || !serviceOn || normAsrProvider(cfg.asrProvider) === 'none') return;
   const seq = ++voiceStartSeq;
   let asr;
   try { asr = JSON.parse(asrSnapshot()); } catch (_) { asr = { provider: 'qwen3mlx', baseUrl: 'https://api.deepseek.com', apiKey: '' }; }
@@ -340,7 +352,8 @@ async function getAllPerms() {
   const hp = await helperPerms();
   const ax = hp.ax, sr = hp.sr, listen = hp.listen;
   const screen = screenStatus === 'granted' || sr;
-  const mic = micStatus === 'granted';
+  const asrNone = normAsrProvider(cfg.asrProvider) === 'none';
+  const mic = asrNone ? true : micStatus === 'granted';
   return { screen, ax, listen, mic, all: screen && ax && listen && mic && !hp.error, helperError: hp.error, raw: { screenStatus, micStatus, sr, ax, listen, helperError: hp.error } };
 }
 
@@ -379,7 +392,7 @@ function initAgent() {
 async function ensurePermissionsOnStart() {
   if (!cfg.permsOnboarded) {
     try { await helper.requestPerms(); } catch (_) {}
-    try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {}
+    if (normAsrProvider(cfg.asrProvider) !== 'none') { try { await systemPreferences.askForMediaAccess('microphone'); } catch (_) {} }
   }
   const p = await getAllPerms();
   console.log('[perms] status', JSON.stringify(p.raw), 'all=', p.all, 'onboarded=', cfg.permsOnboarded);
@@ -417,8 +430,9 @@ async function startService() {
     agent.setStatus({ state: 'idle', message: '说一句话开始，或双击 Esc 停止当前任务', step: 0, maxSteps: Number(cfg.maxSteps) || 50, finalMessage: '' });
     // 首次启动的权限申请（缺失时弹出权限检查窗，不阻塞服务启动）
     ensurePermissionsOnStart().catch((e) => console.error('[perms] check failed', e));
-    // 语音模型加载（启动音播放期间不监听麦克风，把剩余时长交给 worker 延后开流）
-    if (cfg.voiceEnabled !== false && !process.env.DSD_NO_VOICE) {
+    // 语音模型加载（启动音播放期间不监听麦克风，把剩余时长交给 worker 延后开流）；无语音模式不加载
+    const asrNone = normAsrProvider(cfg.asrProvider) === 'none';
+    if (cfg.voiceEnabled !== false && !asrNone && !process.env.DSD_NO_VOICE) {
       lastVoiceState = { state: 'starting', message: '语音加载中…' };
       broadcast('voice', lastVoiceState);
       (async () => {
@@ -429,7 +443,7 @@ async function startService() {
         try { await startVoice(muteMs); } catch (e) { console.error('voice start failed', e); }
       })();
     } else {
-      lastVoiceState = { state: 'off', message: '语音已关闭' };
+      lastVoiceState = { state: 'off', message: asrNone ? '无语音模式（键入）' : '语音已关闭' };
       broadcast('voice', lastVoiceState);
     }
     setServiceState({ on: true, phase: 'running', message: '服务运行中' });
@@ -502,6 +516,16 @@ function setupIpc() {
   ipcMain.handle('svc:get', () => serviceState);
   ipcMain.handle('svc:start', async () => startService());
   ipcMain.handle('svc:stop', async () => stopService());
+  // 键入对话：与语音输入走同一提交入口（空闲开新任务 / 运行中作同优先级插话）
+  ipcMain.handle('chat:send', (_e, text) => {
+    const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim().slice(0, 500);
+    if (!t) return { ok: false, error: 'empty' };
+    if (!serviceOn || !agent) return { ok: false, error: 'not ready' };
+    try { agent.log(`[键入] ${t}`, 'user'); } catch (_) {}
+    broadcast('voice', Object.assign({}, lastVoiceState, { lastText: t }));
+    try { return agent.submitUserInput(t, { source: 'text' }) || { ok: false }; }
+    catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
+  });
   ipcMain.handle('interject', (_e, text) => {
     if (!agent) return { ok: false, count: 0 };
     return agent.addInterjection(text);
@@ -545,6 +569,9 @@ app.whenReady().then(async () => {
     if (normAsrProvider(cfg.asrProvider) === 'qwen3mlx') {
       lastVoiceState = { state: 'error', message: '未找到语音模型包，请解压到 ' + mcStart.dir };
     }
+  }
+  if (normAsrProvider(cfg.asrProvider) === 'none') {
+    lastVoiceState = { state: 'off', message: '无语音模式（键入）' };
   }
   const excludeOwners = ['Electron', 'dsdivex-mac', 'DSDiveX'];
 

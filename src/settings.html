@@ -144,6 +144,13 @@
     display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .card h2 .hint { font-weight: 500; }
 
+  /* 概览页键入输入 */
+  .chat-card { padding: 12px 14px; display: flex; align-items: center; gap: 10px; transition: opacity .2s ease; }
+  .chat-card.off { opacity: .5; }
+  .chat-card input[type=text] { flex: 1; min-width: 0; height: 38px; padding: 0 14px; border-radius: 12px; font-size: 13.5px; }
+  .chat-card .btn { height: 38px; padding: 0 20px; border-radius: 12px; flex: none; }
+  .chat-card input[type=text]:disabled { cursor: default; }
+
   /* 服务状态总览（Hero） */
   .hero {
     padding: 20px 20px 18px;
@@ -380,6 +387,10 @@
             <span class="chip" id="voiceChip"><i></i>语音模型 <b id="voiceChipText">未启动</b></span>
           </div>
         </div>
+        <div class="card chat-card off" id="chatCard">
+          <input type="text" id="chatInput" placeholder="输入指令…" autocomplete="off" maxlength="500" disabled>
+          <button id="chatSendBtn" class="btn primary" type="button" disabled>发送</button>
+        </div>
         <div class="cols">
           <div class="card">
             <h2>当前配置</h2>
@@ -421,6 +432,13 @@
           </div>
           <div class="note">请求固定为 POST {Base URL}/chat/completions，关闭思考、流式输出、极短工具 DSL；Key 只保存在本机，不会上传到其他位置。</div>
         </div>
+        <div class="card">
+          <h2>自定义调用参数 <span class="hint">实验性</span></h2>
+          <label class="f">附加到每次模型请求的 JSON 参数（留空不启用）
+            <textarea id="customParams" rows="7" spellcheck="false" placeholder='{&#10;  "enable_thinking": false,&#10;  "thinking": null&#10;}' style="min-height:150px;font:12px/1.6 ui-monospace,'SF Mono',Menlo,monospace"></textarea>
+          </label>
+          <div class="note" id="customParamsNote">JSON 对象，合并进每次 /chat/completions 请求体：同名键覆盖默认值，值为 null 则移除该字段（例如 DeepSeek 默认的 thinking）；messages / stream 固定不变。用于接入其他模型或填写关闭思考等接入参数。</div>
+        </div>
       </section>
 
       <!-- 语音与热词 -->
@@ -432,6 +450,7 @@
               <select id="asrProvider">
                 <option value="qwen3mlx">本地 Qwen3-ASR-0.6B（MLX，Apple 芯片，默认）</option>
                 <option value="deepseek">云端 DeepSeek ASR（/v1/tools/asr）</option>
+                <option value="none">无语音模式（通过键入使用）（实验性）</option>
               </select>
             </label>
             <label class="f">ASR API Key（仅云端模式，留空沿用上方 DeepSeek API Key）
@@ -538,7 +557,7 @@
             <div class="about-logo"><img src="../assets/icons/app-icon-512.png" alt="DSDiveX"></div>
             <div class="about-title">DSDiveX</div>
             <div class="about-sub">macOS 桌面 GUI Agent · 语音下指令</div>
-            <div class="about-ver">版本 0.4.0</div>
+            <div class="about-ver">版本 0.4.1</div>
           </div>
           <div class="about-divider"></div>
           <dl class="kv about-kv">
@@ -562,7 +581,7 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const num = (id) => Number($(id).value);
-  const FIELD_IDS = ['apiKey','baseUrl','model','asrProvider','asrApiKey','asrBaseUrl','maxSteps','historyLimit','maxTokens','planMaxTokens','temperature','settleMs'];
+  const FIELD_IDS = ['apiKey','baseUrl','model','customParams','asrProvider','asrApiKey','asrBaseUrl','maxSteps','historyLimit','maxTokens','planMaxTokens','temperature','settleMs'];
 
   // ---------- 双栏导航 ----------
   const navBtns = Array.from(document.querySelectorAll('.nav-item'));
@@ -581,9 +600,19 @@
   navBtns.forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
   showView('overview');
 
+  const CUSTOM_NOTE = $('customParamsNote').textContent;
+  function renderAsrMode() {
+    const none = $('asrProvider').value === 'none';
+    for (const id of ['asrApiKey', 'asrBaseUrl', 'hotwordsEnabled', 'hotwordsIncludeApps', 'hotwordsExtra', 'previewHotBtn']) {
+      const el = $(id); if (el) el.disabled = none;
+    }
+  }
   function applyCfg(c) {
     if (!c) return;
     for (const k of FIELD_IDS) { if (c[k] != null) $(k).value = c[k]; }
+    $('customParamsNote').textContent = CUSTOM_NOTE;
+    $('customParamsNote').style.color = '';
+    renderAsrMode();
     $('taskPrompt').value = c.taskPrompt || '';
     $('hotwordsEnabled').checked = c.hotwordsEnabled !== false;
     $('hotwordsIncludeApps').checked = c.hotwordsIncludeApps !== false;
@@ -591,7 +620,7 @@
     $('hotwordsExtra').value = c.hotwordsExtra || '';
     // 概览摘要
     $('ovModel').textContent = c.model || 'deepseek-flash';
-    $('ovAsr').textContent = c.asrProvider === 'deepseek' ? '云端 DeepSeek ASR' : '本地 Qwen3-ASR（MLX）';
+    $('ovAsr').textContent = c.asrProvider === 'none' ? '无语音模式（键入）' : (c.asrProvider === 'deepseek' ? '云端 DeepSeek ASR' : '本地 Qwen3-ASR（MLX）');
     $('ovHot').textContent = c.hotwordsEnabled === false ? '关闭' : ('开启 · 上限 180' + (c.hotwordsIncludeApps === false ? '' : '（含本机 App 名）'));
     $('ovSettle').textContent = (c.settleMs != null ? c.settleMs : 100) + ' ms';
     $('ovMaxSteps').textContent = (c.maxSteps || 50) + ' 步';
@@ -601,6 +630,7 @@
   function collect() {
     return {
       apiKey: $('apiKey').value.trim(), baseUrl: $('baseUrl').value.trim(), model: $('model').value.trim() || 'deepseek-flash',
+      customParams: $('customParams').value.trim(),
       asrProvider: $('asrProvider').value, asrApiKey: $('asrApiKey').value.trim(), asrBaseUrl: $('asrBaseUrl').value.trim(),
       hotwordsEnabled: $('hotwordsEnabled').checked, hotwordsIncludeApps: $('hotwordsIncludeApps').checked,
       hotwordsExtra: $('hotwordsExtra').value.trim(),
@@ -613,6 +643,11 @@
 
   let hotPreviewTimer = null;
   async function refreshHotwordsPreview() {
+    if ($('asrProvider').value === 'none') {
+      $('hotwordsStat').textContent = '无语音模式 · 热词不生效';
+      $('hotwordsPreview').textContent = '（无语音模式不加载语音识别，热词不会生效）';
+      return;
+    }
     const patch = {
       hotwordsEnabled: $('hotwordsEnabled').checked,
       hotwordsIncludeApps: $('hotwordsIncludeApps').checked,
@@ -635,10 +670,34 @@
   $('hotwordsIncludeApps').onchange = refreshHotwordsPreview;
   $('hotwordsExtra').oninput = scheduleHotPreview;
   $('previewHotBtn').onclick = refreshHotwordsPreview;
+  $('asrProvider').onchange = () => { renderAsrMode(); refreshHotwordsPreview(); };
 
   // ---------- 服务开关（顶栏启动 / 停止） ----------
   let service = { on: false, phase: 'stopped', message: '服务未启动' };
   let svcBusy = false;
+  let chatSending = false;
+  function renderChatState() {
+    const on = !!service.on;
+    $('chatCard').classList.toggle('off', !on);
+    $('chatInput').disabled = !on;
+    $('chatSendBtn').disabled = !on || chatSending;
+  }
+  async function sendChat() {
+    const el = $('chatInput');
+    const t = el.value.trim();
+    if (!t || !service.on || chatSending) return;
+    chatSending = true; renderChatState();
+    try {
+      const r = await window.dsapi.sendInput(t);
+      if (r && r.ok) { el.value = ''; }
+    } catch (_) {}
+    chatSending = false; renderChatState();
+    try { el.focus(); } catch (_) {}
+  }
+  $('chatSendBtn').addEventListener('click', sendChat);
+  $('chatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); sendChat(); }
+  });
 
   function renderServiceButton() {
     const on = !!service.on;
@@ -654,6 +713,7 @@
     pill.className = 'svc-pill' + (on ? ' on' : '') + (on && starting ? ' starting' : '');
     $('svcPillText').textContent = on ? (starting ? '正在启动…' : '服务运行中') : '服务未启动';
     $('navLiveDot').classList.toggle('on', on);
+    renderChatState();
   }
   function stoppedHint() {
     return service.phase === 'starting'
@@ -723,7 +783,7 @@
       else if (vs === 'speaking') { vc.classList.add('live'); vct.textContent = '聆听中'; }
       else if (vs === 'transcribing') { vc.classList.add('warn'); vct.textContent = '转写中'; }
       else if (vs === 'error') { vc.classList.add('err'); vct.textContent = '不可用'; }
-      else { vct.textContent = '已停止'; }
+      else { vct.textContent = (lastVoice && lastVoice.message && lastVoice.message.indexOf('无语音') >= 0) ? '未启用' : '已停止'; }
     }
   }
 
@@ -821,6 +881,20 @@
 
   let saveTimer = null;
   $('saveBtn').onclick = async () => {
+    const cp = $('customParams').value.trim();
+    if (cp) {
+      let err = '';
+      try {
+        const o = JSON.parse(cp);
+        if (!o || typeof o !== 'object' || Array.isArray(o)) err = '必须是一个 JSON 对象（用 { } 包裹）';
+      } catch (e) { err = e && e.message ? e.message : 'JSON 解析失败'; }
+      if (err) {
+        $('customParamsNote').textContent = '自定义调用参数格式错误：' + err;
+        $('customParamsNote').style.color = '#ff7a70';
+        $('customParams').focus();
+        return;
+      }
+    }
     const saved = await window.dsapi.saveConfig(collect());
     applyCfg(saved);
     addLog({ msg: '[ui] 设置已保存', level: 'info' });
