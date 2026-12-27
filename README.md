@@ -13,7 +13,7 @@
   <img src="assets/icons/app-icon-512.png" width="110" alt="DSDiveX 图标">
 </p>
 
-<p align="center">中文 | <a href="README.en.md">English</a></p>
+<p align="center">中文 | <a href="README.en.md">English</a> | <a href="README.win.md">Windows 版</a></p>
 
 ## 无需语音按钮，无需快捷键，你只需要说话，你说，它立刻操作。
 ---

@@ -67,13 +67,13 @@
 </head>
 <body>
 <div class="wrap">
-  <h1><span class="logo"><img src="../assets/icons/icon-square.png" alt="DSDiveX"></span>DSDiveX 需要以下系统权限</h1>
-  <div class="sub">首次点「启动服务」时一次性申请全部权限；授权后 DSDiveX 才能持续看屏、语音监听与操控鼠标键盘。已授权的项目会保持有效。</div>
+  <h1><span class="logo"><img src="../assets/icons/icon-square.png" alt="DSDiveX"></span><span id="permTitle">DSDiveX 需要以下系统权限</span></h1>
+  <div class="sub" id="permSub">首次点「启动服务」时一次性申请全部权限；授权后 DSDiveX 才能持续看屏、语音监听与操控鼠标键盘。已授权的项目会保持有效。</div>
   <div class="card">
-    <div class="row"><div><div class="name">屏幕录制 / 屏幕与系统音频录制</div><div class="why">截取屏幕画面供视觉模型定位（不录音、不保存）</div></div><div><span id="stScreen" class="bad">检测中…</span> <button id="btnScreen">打开设置</button></div></div>
-    <div class="row"><div><div class="name">辅助功能</div><div class="why">CGEvents 鼠标/键盘注入、控件树(AX)、全局双击 Esc 停止</div></div><div><span id="stAx" class="bad">检测中…</span> <button id="btnAx">打开设置</button></div></div>
-    <div class="row"><div><div class="name">输入监控</div><div class="why">全局按键事件监听（双击 Esc 等）</div></div><div><span id="stListen" class="bad">检测中…</span> <button id="btnListen">打开设置</button></div></div>
-    <div class="row"><div><div class="name">麦克风</div><div class="why">持续语音监听（Silero VAD + Qwen3-ASR 本地转写，不保存音频）</div></div><div><span id="stMic" class="bad">检测中…</span> <button id="btnMic">授权</button></div></div>
+    <div class="row"><div><div class="name" id="nScreen">屏幕录制 / 屏幕与系统音频录制</div><div class="why" id="wScreen">截取屏幕画面供视觉模型定位（不录音、不保存）</div></div><div><span id="stScreen" class="bad">检测中…</span> <button id="btnScreen">打开设置</button></div></div>
+    <div class="row"><div><div class="name" id="nAx">辅助功能</div><div class="why" id="wAx">CGEvents 鼠标/键盘注入、控件树(AX)、全局双击 Esc 停止</div></div><div><span id="stAx" class="bad">检测中…</span> <button id="btnAx">打开设置</button></div></div>
+    <div class="row"><div><div class="name" id="nListen">输入监控</div><div class="why" id="wListen">全局按键事件监听（双击 Esc 等）</div></div><div><span id="stListen" class="bad">检测中…</span> <button id="btnListen">打开设置</button></div></div>
+    <div class="row"><div><div class="name" id="nMic">麦克风</div><div class="why" id="wMic">持续语音监听（Silero VAD + Qwen3-ASR 本地转写，不保存音频）</div></div><div><span id="stMic" class="bad">检测中…</span> <button id="btnMic">授权</button></div></div>
   </div>
   <div class="bar">
     <div class="note" id="hint">点右侧“一键申请全部权限”，系统会逐项弹窗/打开对应设置面板；全部授权后本窗口自动关闭。</div>
@@ -82,6 +82,19 @@
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
+  const IS_WIN = /windows/i.test(navigator.userAgent || '');
+  if (IS_WIN) {
+    // Windows 没有 macOS 的 TCC：抓屏/键鼠/全局按键由内置 helper 直接调用 Win32 API，只需麦克风授权
+    const set = (id, t) => { const e = $(id); if (e) e.textContent = t; };
+    set('permTitle', 'DSDiveX 运行环境检查');
+    set('permSub', 'Windows 上抓屏、鼠标/键盘控制与全局按键由内置 Python helper 直接调用 Win32 API（无需系统授权）；麦克风由系统隐私设置控制。');
+    set('nScreen', '屏幕捕获'); set('wScreen', 'GDI 抓屏，供视觉模型定位（不录音、不保存）');
+    set('nAx', '鼠标 / 键盘控制'); set('wAx', 'SendInput 鼠标/键盘注入、UIAutomation 控件树、全局双击 Esc 停止');
+    set('nListen', '全局按键监听'); set('wListen', '低级键盘钩子（双击 Esc 停止任务）');
+    set('wMic', '持续语音监听（Silero VAD + Qwen3-ASR Vulkan 本地转写，不保存音频）');
+    set('allBtn', '一键申请麦克风权限');
+    set('hint', 'Windows 上仅麦克风需要系统授权（设置 → 隐私和安全性 → 麦克风）；其余能力由 helper 自检。');
+  }
   const rows = { screen: ['stScreen','btnScreen'], ax: ['stAx','btnAx'], listen: ['stListen','btnListen'], mic: ['stMic','btnMic'] };
   let wasAll = false;
   async function refresh() {
@@ -99,10 +112,10 @@
       if (!wasAll) { wasAll = true; setTimeout(() => window.dsapi.closePermissions(), 1200); }
     } else if (helperErr) {
       wasAll = false;
-      $('hint').textContent = '权限检测进程（helper）未能运行，辅助功能/输入监控无法检测：' + helperErr;
+      $('hint').textContent = '权限检测进程（helper）未能运行，无法检测：' + helperErr;
     } else {
       wasAll = false;
-      $('hint').textContent = '还有权限未授权。若系统要求重启应用，请退出并重新打开 DSDiveX。';
+      $('hint').textContent = IS_WIN ? '还有项目未就绪：请到 设置 → 隐私和安全性 → 麦克风 允许桌面应用访问，并点“一键申请麦克风权限”。' : '还有权限未授权。若系统要求重启应用，请退出并重新打开 DSDiveX。';
     }
   }
   $('btnScreen').onclick = () => window.dsapi.requestPermission('screen');

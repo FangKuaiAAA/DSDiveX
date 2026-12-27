@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # DSDiveX voice worker: continuous 16k mono capture -> Silero VAD state machine
 # (pre-roll 640ms, endpoint silence 300ms) -> ASR.
-# Two ASR modes:
-#   default (local): SenseVoice-Small (sherpa-onnx) non-streaming ASR, emits {"event":"final"}
-#   --cloud        : skip local ASR; emit {"event":"segment","wav_b64":..., "dur_ms":...} as
-#                    16-bit PCM mono 16k WAV so the Electron main process can call a cloud ASR
-#                    (e.g. DeepSeek POST /v1/tools/asr).
+# ASR modes:
+#   local sensevoice : SenseVoice-Small (sherpa-onnx) non-streaming ASR
+#   local qwen3mlx   : Qwen3-ASR-0.6B on Apple MLX (macOS)
+#   local qwen3vulkan: Qwen3-ASR-0.6B GGUF via llama.cpp llama-server (Vulkan / CPU),
+#                      Windows port (replaces MLX)
+#   --cloud          : skip local ASR; emit {"event":"segment","wav_b64":...} for cloud ASR
 # Protocol: one JSON object per stdout line:
 #   {"event":"ready"} / {"event":"voice_start"} / {"event":"voice_end"} /
 #   {"event":"segment","wav_b64":...} / {"event":"final","text":...}
@@ -19,9 +20,13 @@ import os
 import queue
 import re
 import signal
+import socket
+import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import wave
 
 import numpy as np
@@ -112,6 +117,375 @@ def fit_budget(budget, samples, hotwords):
     return samples, ctx_text, max_tokens, info
 
 
+# 本地 llama-server 请求绕过系统/环境代理（HTTP_PROXY 存在时 urllib 默认会把 127.0.0.1 也发给代理）
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _local_open(req, timeout=30):
+    if isinstance(req, str):
+        req = urllib.request.Request(req)
+    return _LOCAL_OPENER.open(req, timeout=timeout)
+
+
+def fit_budget_vk(budget, samples, hottext):
+    """Vulkan (llama-server) 版本上下文预算：没有本地 tokenizer，用保守估算。
+
+    预算 = 固定开销 + 热词 context + 音频 token + 生成 token。顺序同 MLX：先保生成，
+    再砍热词，最后才裁音频尾部。返回 (samples, context_text, max_tokens, info)。
+    """
+    max_ctx = int(budget["max_context"])
+    overhead = int(budget["overhead"])
+    rate = float(budget["rate"])
+
+    def n_audio_for(n):
+        return int(np.ceil(n / 16000.0 * rate)) + 2
+
+    def ctx_tokens(t):
+        if not t:
+            return 0
+        cjk = sum(1 for ch in t if ord(ch) >= 0x2E80)
+        other = len(t) - cjk
+        return int(cjk + other * 0.5) + 8
+
+    n_audio = n_audio_for(len(samples))
+    ctx = (hottext or "").strip() or None
+    ct = ctx_tokens(ctx)
+    guard = 0
+    while ctx and overhead + n_audio + ct + MIN_GEN_TOKENS > max_ctx and guard < 64:
+        guard += 1
+        keep = max(0, int(len(ctx) * 0.9) - 1)
+        ctx = (ctx[:keep].rstrip() or None) if keep else None
+        ct = ctx_tokens(ctx)
+
+    trimmed_ms = 0
+    gen_budget = max_ctx - overhead - n_audio - ct
+    if gen_budget < MIN_GEN_TOKENS:
+        allowed = max_ctx - overhead - ct - MIN_GEN_TOKENS
+        max_samples = int(max(0.0, allowed / rate) * 16000)
+        if 0 < max_samples < len(samples):
+            trimmed_ms = round((len(samples) - max_samples) / 16.0)
+            samples = samples[:max_samples]
+            n_audio = n_audio_for(len(samples))
+        gen_budget = max_ctx - overhead - n_audio - ct
+
+    dur_s = len(samples) / 16000.0
+    auto_max = max(256, int(dur_s * 50))
+    max_tokens = max(MIN_GEN_TOKENS, min(auto_max, gen_budget))
+    info = {
+        "ctx_tokens": ct,
+        "audio_tokens_est": n_audio,
+        "max_tokens": max_tokens,
+        "prompt_total_est": overhead + ct + n_audio,
+        "trimmed_ms": trimmed_ms,
+        "over_budget": gen_budget < MIN_GEN_TOKENS,
+    }
+    return samples, ctx, max_tokens, info
+
+
+class VulkanASR:
+    """Qwen3-ASR-0.6B GGUF through llama.cpp `llama-server` (Vulkan backend).
+
+    Replaces the MLX runtime on Windows: `llama-server` is started once as a child
+    process (local model + mmproj audio projector, context = max_context), each
+    utterance is posted to `/v1/chat/completions` as an `input_audio` WAV part.
+    The server keeps its own KV cache / compute buffers, so there is no per-sentence
+    cache growth like MLX; we only gc.collect() after each transcription.
+    """
+
+    def __init__(self, server, model, mmproj, max_context):
+        self.server = server
+        self.model = model
+        self.mmproj = mmproj
+        self.max_context = int(max_context)
+        self.proc = None
+        self.port = None
+        self._job = None
+        self._api = "chat"  # "chat" = /v1/chat/completions(input_audio) ; "transcriptions" = /v1/audio/transcriptions
+        self.logs = collections.deque(maxlen=120)
+        self._dev_text = None
+        self._spawn()
+
+    @staticmethod
+    def _free_port():
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", 0))
+            return int(s.getsockname()[1])
+        finally:
+            s.close()
+
+    def _device_hint(self):
+        if self._dev_text is None:
+            try:
+                r = subprocess.run([self.server, "--list-devices"], capture_output=True, text=True,
+                                   timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                self._dev_text = (r.stdout or "") + (r.stderr or "")
+            except Exception:
+                self._dev_text = ""
+        return self._dev_text
+
+    def _env(self):
+        env = dict(os.environ)
+        low = self._device_hint().lower()
+        # AMD / Intel 核显的 Vulkan 驱动常报告支持 coopmat / int-dot 但实际初始化失败
+        # （llama.cpp #369 / Vulkan ErrorExtensionNotPresent）：默认关闭这些扩展，可用环境变量覆盖。
+        if "amd" in low or "radeon" in low or "intel" in low or env.get("DSD_VK_SAFE") == "1":
+            env.setdefault("GGML_VK_DISABLE_COOPMAT", "1")
+            env.setdefault("GGML_VK_DISABLE_COOPMAT2", "1")
+            env.setdefault("GGML_VK_DISABLE_INTEGER_DOT_PRODUCT", "1")
+        return env
+
+    def _reader(self, stream):
+        try:
+            for line in stream:
+                line = line.rstrip()
+                if line:
+                    self.logs.append(line)
+        except Exception:
+            pass
+
+    def _assign_job(self):
+        """Windows：把 llama-server 放进 KILL_ON_JOB_CLOSE 的 Job，worker 被宿主强杀时子进程一并退出。"""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateJobObjectW.restype = wintypes.HANDLE
+            k32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+
+            class _IO_COUNTERS(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_ulonglong) for n in (
+                    "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                    "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+            class _BASIC(ctypes.Structure):
+                _fields_ = [
+                    ("PerProcessUserTimeLimit", ctypes.c_int64),
+                    ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD),
+                    ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t),
+                    ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t),
+                    ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD),
+                ]
+
+            class _EXT(ctypes.Structure):
+                _fields_ = [
+                    ("BasicLimitInformation", _BASIC),
+                    ("IoInfo", _IO_COUNTERS),
+                    ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t),
+                ]
+
+            job = k32.CreateJobObjectW(None, None)
+            if not job:
+                return
+            info = _EXT()
+            info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+            k32.SetInformationJobObject.restype = wintypes.BOOL
+            if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                k32.CloseHandle(job)
+                return
+            k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            k32.AssignProcessToJobObject.restype = wintypes.BOOL
+            if k32.AssignProcessToJobObject(job, int(self.proc._handle)):
+                self._job = job
+            else:
+                k32.CloseHandle(job)
+        except Exception:
+            pass
+
+    def _spawn(self):
+        self.port = self._free_port()
+        cmd = [
+            self.server, "-m", self.model, "--mmproj", self.mmproj, "--jinja",
+            "--host", "127.0.0.1", "--port", str(self.port),
+            "-c", str(self.max_context), "-ngl", "99", "-np", "1", "--no-webui",
+        ]
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                     errors="replace", env=self._env(), creationflags=flags)
+        self._assign_job()
+        threading.Thread(target=self._reader, args=(self.proc.stdout,), daemon=True).start()
+        deadline = time.time() + 180.0
+        base = "http://127.0.0.1:%d" % self.port
+        while time.time() < deadline:
+            rc = self.proc.poll()
+            if rc is not None:
+                tail = " | ".join(list(self.logs)[-6:])
+                self.close()
+                raise RuntimeError("llama-server exited code=%s %s" % (rc, tail[:600]))
+            try:
+                with _local_open(base + "/health", timeout=2) as r:
+                    body = r.read().decode("utf-8", "replace")
+                    if r.status == 200 and '"ok"' in body:
+                        return
+            except urllib.error.HTTPError as e:
+                if e.code not in (503, 404):
+                    pass
+            except Exception:
+                pass
+            time.sleep(0.25)
+        tail = " | ".join(list(self.logs)[-6:])
+        self.close()
+        raise RuntimeError("llama-server not ready within 180s: " + tail[:600])
+
+    @staticmethod
+    def _clean_text(content):
+        text = re.sub(r"<\|[^|]*\|>", "", str(content)).strip()
+        # Qwen3-ASR 输出形如 `language Chinese<asr_text>正文`（部分构建/模板是 `language Chinese\n正文`）
+        text = text.replace("<asr_text>", "").strip()
+        m = re.match(r"^language\s+([A-Za-z\u4e00-\u9fff\- ]{2,24})\s*\n?(.*)$", text, re.S)
+        if m and m.group(2).strip():
+            text = m.group(2).strip()
+        return text
+
+    @staticmethod
+    def _wav_bytes(samples):
+        pcm = np.clip(samples, -1.0, 1.0)
+        pcm16 = (pcm * 32767.0).astype("<i2")
+        bio = io.BytesIO()
+        with wave.open(bio, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(pcm16.tobytes())
+        return bio.getvalue()
+
+    def _transcribe_chat(self, wav_bytes, context, max_tokens):
+        b64 = base64.b64encode(wav_bytes).decode("ascii")
+        payload = {
+            "messages": [
+                {"role": "system", "content": context or ""},
+                {"role": "user", "content": [
+                    {"type": "input_audio", "input_audio": {"data": b64, "format": "wav"}},
+                ]},
+            ],
+            "temperature": 0,
+            "max_tokens": int(max_tokens),
+            "stream": False,
+        }
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d/v1/chat/completions" % self.port,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with _local_open(req, timeout=90) as r:
+                raw = r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", "replace")[:300]
+            except Exception:
+                pass
+            err = RuntimeError("llama-server HTTP %s %s" % (e.code, detail))
+            err.http_status = e.code  # type: ignore[attr-defined]
+            raise err
+        except Exception as e:
+            raise RuntimeError("llama-server request failed: %s" % e)
+        j = json.loads(raw)
+        msg = ((j.get("choices") or [{}])[0] or {}).get("message") or {}
+        content = msg.get("content") or ""
+        if isinstance(content, list):
+            content = " ".join(str(p.get("text", "")) if isinstance(p, dict) else str(p) for p in content)
+        return self._clean_text(content), {"usage": j.get("usage") or {}, "timings": j.get("timings") or {}, "api": "chat"}
+
+    def _transcribe_audio_api(self, wav_bytes, context, max_tokens):
+        """/v1/audio/transcriptions（multipart，字段 file/response_format/model）——llama.cpp b13733 内置该端点
+        （内部转成 OpenAI Chat Completions 的 input_audio 请求）。"""
+        boundary = "----DSDiveX" + os.urandom(8).hex()
+
+        def field(name, value):
+            return ("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n" % (boundary, name, value)).encode("utf-8")
+
+        body = b"".join([
+            ("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n"
+             "Content-Type: audio/wav\r\n\r\n" % boundary).encode("utf-8"),
+            wav_bytes, b"\r\n",
+            field("model", "qwen3-asr"),
+            field("response_format", "json"),
+        ])
+        if context:
+            body += field("prompt", context)
+        body += ("--%s--\r\n" % boundary).encode("utf-8")
+        req = urllib.request.Request(
+            "http://127.0.0.1:%d/v1/audio/transcriptions" % self.port,
+            data=body,
+            headers={"Content-Type": "multipart/form-data; boundary=" + boundary},
+            method="POST",
+        )
+        try:
+            with _local_open(req, timeout=90) as r:
+                raw = r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", "replace")[:300]
+            except Exception:
+                pass
+            raise RuntimeError("llama-server HTTP %s %s" % (e.code, detail))
+        except Exception as e:
+            raise RuntimeError("llama-server request failed: %s" % e)
+        j = json.loads(raw)
+        content = j.get("text")
+        if content is None:
+            msg = ((j.get("choices") or [{}])[0] or {}).get("message") or {}
+            content = msg.get("content") or ""
+        return self._clean_text(content), {"usage": j.get("usage") or {}, "timings": j.get("timings") or {}, "api": "transcriptions"}
+
+    def transcribe(self, samples, context, max_tokens):
+        wav_bytes = self._wav_bytes(samples)
+        if self._api == "transcriptions":
+            return self._transcribe_audio_api(wav_bytes, context, max_tokens)
+        try:
+            return self._transcribe_chat(wav_bytes, context, max_tokens)
+        except RuntimeError as e:
+            status = getattr(e, "http_status", None)
+            detail = str(e)
+            if status in (400, 404, 405, 415, 422) or "input_audio" in detail or "content part" in detail.lower():
+                # 某些构建/模板不接受 chat.completions 的 input_audio 内容部件：改用转录端点并记住选择
+                try:
+                    text, extra = self._transcribe_audio_api(wav_bytes, context, max_tokens)
+                    self._api = "transcriptions"
+                    sys.stderr.write("qwen3vulkan: chat input_audio rejected (%s); switched to /v1/audio/transcriptions\n" % detail[:160])
+                    return text, extra
+                except Exception as e2:  # noqa
+                    raise RuntimeError("%s ; transcriptions fallback failed: %s" % (detail, e2))
+            raise
+
+    def close(self):
+        p = self.proc
+        self.proc = None
+        if p is not None:
+            try:
+                if p.poll() is None:
+                    p.terminate()
+                    try:
+                        p.wait(timeout=2.5)
+                    except Exception:
+                        p.kill()
+            except Exception:
+                pass
+        job = self._job
+        self._job = None
+        if job is not None:
+            try:
+                import ctypes
+                ctypes.windll.kernel32.CloseHandle(job)
+            except Exception:
+                pass
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="", help="SenseVoice model.int8.onnx (sensevoice engine only)")
@@ -121,11 +495,15 @@ def main():
     ap.add_argument("--wav", default="", help="offline test: feed a 16k mono wav through the VAD state machine")
     ap.add_argument("--mute-ms", type=int, default=0, help="ignore microphone for N ms after model load (startup sound)")
     ap.add_argument("--cloud", action="store_true", help="cloud ASR mode: do not load local ASR; emit segment WAVs instead")
-    ap.add_argument("--engine", choices=["sensevoice", "qwen3mlx"], default="sensevoice", help="local ASR engine")
+    ap.add_argument("--engine", choices=["sensevoice", "qwen3mlx", "qwen3vulkan"], default="sensevoice",
+                    help="local ASR engine (qwen3vulkan = Qwen3-ASR GGUF via llama-server, Windows)")
     ap.add_argument("--mlx-model", default="", help="local directory of Qwen3-ASR MLX model (qwen3mlx engine)")
-    ap.add_argument("--hotwords", default="", help="hotword context string (qwen3mlx engine; placed in system prompt)")
+    ap.add_argument("--llama-server", default="", help="path to llama-server(.exe) (qwen3vulkan engine)")
+    ap.add_argument("--gguf-model", default="", help="Qwen3-ASR GGUF model file (qwen3vulkan engine)")
+    ap.add_argument("--mmproj", default="", help="audio mmproj GGUF file (qwen3vulkan engine)")
+    ap.add_argument("--hotwords", default="", help="hotword context string (qwen3mlx/qwen3vulkan engine; placed in system prompt)")
     ap.add_argument("--max-context", type=int, default=2048,
-                    help="qwen3mlx 总上下文预算（系统提示+热词+音频token+生成token），默认 2048")
+                    help="qwen3mlx/qwen3vulkan 总上下文预算（系统提示+热词+音频token+生成token），默认 2048")
     args = ap.parse_args()
 
     import onnxruntime as ort
@@ -138,7 +516,7 @@ def main():
 
     recognizer = None
     cloud_mode = bool(args.cloud)
-    engine = "qwen3mlx" if args.engine == "qwen3mlx" else "sensevoice"
+    engine = args.engine if args.engine in ("qwen3mlx", "qwen3vulkan") else "sensevoice"
     # qwen3mlx 上下文预算（默认 2048）：overhead=固定提示 token，rate=每秒音频 token
     budget = {"max_context": max(512, int(args.max_context or 2048)), "overhead": 20, "rate": 12.5, "tok": None}
     if not cloud_mode:
@@ -186,6 +564,50 @@ def main():
                   "hotwords_chars": len(args.hotwords or ""),
                   "max_context": budget["max_context"], "prompt_overhead": budget["overhead"],
                   "audio_tokens_per_sec": round(budget["rate"], 2), "hotwords_tokens": len(ctx_ids)})
+        elif engine == "qwen3vulkan":
+            if not args.llama_server or not os.path.isfile(args.llama_server):
+                emit({"event": "error", "error": "llama_server_missing: " + (args.llama_server or "")})
+                return
+            if not args.gguf_model or not os.path.isfile(args.gguf_model):
+                emit({"event": "error", "error": "gguf_model_missing: " + (args.gguf_model or "")})
+                return
+            if not args.mmproj or not os.path.isfile(args.mmproj):
+                emit({"event": "error", "error": "mmproj_missing: " + (args.mmproj or "")})
+                return
+            try:
+                recognizer = VulkanASR(args.llama_server, args.gguf_model, args.mmproj, budget["max_context"])
+            except Exception as e:  # noqa
+                emit({"event": "error", "error": "vulkan_init: " + str(e)})
+                return
+            load_ms = round((time.time() - t0) * 1000)
+            # 没有本地 tokenizer，用一次性 1s 静音请求实测 prompt/生成开销并校正 rate（失败则保留保守默认值）
+            try:
+                probe = np.zeros(16000, dtype=np.float32)
+                _, _, _, pinfo = fit_budget_vk(budget, probe, args.hotwords)
+                _, pextra = recognizer.transcribe(probe, None, 8)
+                ptok = ((pextra.get("usage") or {}).get("prompt_tokens"))
+                if isinstance(ptok, (int, float)) and ptok > 0:
+                    # prompt_tokens ≈ overhead + audio_tokens(len=1s) + 固定音频模板开销
+                    est_overhead = int(ptok) - int(pinfo["audio_tokens_est"])
+                    if est_overhead > 0:
+                        budget["overhead"] = est_overhead
+            except Exception as e:  # noqa
+                sys.stderr.write("qwen3vulkan budget probe failed: %s\n" % e)
+            if args.hotwords.strip():
+                cjk = sum(1 for ch in args.hotwords if ord(ch) >= 0x2E80)
+                hw_tokens = int(cjk + (len(args.hotwords) - cjk) * 0.5) + 8
+            else:
+                hw_tokens = 0
+            dev = ""
+            for line in recognizer._device_hint().splitlines():
+                if "Vulkan" in line:
+                    dev = line.strip()
+                    break
+            emit({"event": "model_loaded", "load_ms": load_ms, "engine": "qwen3vulkan",
+                  "hotwords_chars": len(args.hotwords or ""),
+                  "max_context": budget["max_context"], "prompt_overhead": budget["overhead"],
+                  "audio_tokens_per_sec": round(budget["rate"], 2), "hotwords_tokens": hw_tokens,
+                  "device": dev})
         else:
             import sherpa_onnx
             recognizer = sherpa_onnx.OfflineRecognizer.from_sense_voice(
@@ -233,6 +655,23 @@ def main():
                     if mem:
                         extra = dict(extra, mlx_mb=mem)
                     del res
+                elif engine == "qwen3vulkan":
+                    x = np.ascontiguousarray(samples, dtype=np.float32)
+                    x, ctx_text, max_tokens, binfo = fit_budget_vk(budget, x, args.hotwords)
+                    if binfo.get("trimmed_ms"):
+                        sys.stderr.write("qwen3vulkan: 音频超上下文预算，裁掉尾部 %dms\n" % binfo["trimmed_ms"])
+                    text, vk_extra = recognizer.transcribe(x, ctx_text, max_tokens)
+                    usage = vk_extra.get("usage") or {}
+                    timings = vk_extra.get("timings") or {}
+                    extra = dict(binfo)
+                    if usage:
+                        extra["prompt_tokens"] = usage.get("prompt_tokens")
+                        extra["completion_tokens"] = usage.get("completion_tokens")
+                    if timings:
+                        for k in ("prompt_ms", "predicted_ms", "predicted_per_second"):
+                            if k in timings:
+                                extra[k] = timings[k]
+                    gc.collect()
                 else:
                     st = recognizer.create_stream()
                     st.accept_waveform(16000, samples)
@@ -246,8 +685,10 @@ def main():
                 else:
                     emit({"event": "empty", "dur_ms": dur_ms})
             except Exception as e:  # noqa
-                emit({"event": "error", "error": "asr: " + str(e)})
+                if not closing.is_set():
+                    emit({"event": "error", "error": "asr: " + str(e)})
 
+    closing = threading.Event()
     th = threading.Thread(target=asr_loop, daemon=True)
     if not cloud_mode:
         th.start()
@@ -446,9 +887,19 @@ def main():
             except Exception:
                 pass
         asr_q.put(None)
+        closing.set()
+        if not cloud_mode:
+            # 先等 ASR 线程把队列里最后一句识别完，再关闭 llama-server（否则会打断正在进行的请求）
+            try:
+                th.join(timeout=30 if wav_mode else 5)
+            except Exception:
+                pass
+        if engine == "qwen3vulkan" and recognizer is not None:
+            try:
+                recognizer.close()
+            except Exception:
+                pass
         if wav_mode:
-            if not cloud_mode:
-                th.join(timeout=6)
             emit({"event": "done"})
 
 

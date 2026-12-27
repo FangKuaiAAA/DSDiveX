@@ -118,3 +118,79 @@ Windows 上 MLX 不可用，方案按优先级：
 3. 语音：ONNX Runtime（DirectML/CUDA）替换 MLX 后端，`voice_worker.py` 充当同一协议 worker；或先用无语音模式 + 云端 ASR。
 4. 打包：electron-builder NSIS + `scripts/package_win.ps1` + 模型包 `package_models_win.ps1`。
 5. 实测与回归：DPI/多屏、UIPI 提权提示、中文输入法、WaitUI 三路序号、延迟对照 0.889s。
+
+---
+
+## 10. Windows 适配落地记录（2026-12-28）
+
+> 与 §1–§9 的“计划/准备”不同，这一节记录**实际已实现并跑通**的方案。计划里的 C# helper + ONNX Runtime 推理
+> 在落地时改为 **Python helper + llama.cpp Vulkan**（原因：本机无 .NET/C++ 工具链，而语音 worker 本来就需要
+> Python 运行时；llama.cpp b13733 已原生支持 `input_audio` / `mmproj` / `--jinja`，直接复用官方 Qwen3-ASR GGUF）。
+
+### 10.1 分层与文件清单
+
+| 层 | 文件 | Windows 状态 |
+|---|---|---|
+| 平台适配层 | `lib/platform.js` | `helperCommand()`（win 优先 `native/helper.exe`，否则 Python 跑 `native/win/helper.py`）、`llamaServerCandidates()`、`localAsrProvider()`（win=`qwen3vulkan`）、`selfWindowOwners()`、`applyOverlay()`（win：`alwaysOnTop(true)` + `setContentProtection(true)`）、`pythonCandidates()`（win：内嵌 `resources\python\python.exe` / `.venv\Scripts\python.exe`）、`mediaStatus/askMediaAccess/openPermissionSettings`（win 无 TCC，跳 `ms-settings:privacy`） |
+| 原生 helper | `native/win/helper.py` + `native/win/README.md` | **完整实现**协议全部命令（见 `docs/helper-protocol.md` §6）；冒烟：perms / info / status / sysinfo / quickstate / capture（1920×1080→1750×984 JPEG ~103KB，刻度与箭头像素校验通过）/ axtree（记事本 27 行、资源管理器 75 行截断）/ wait_ui 事件驱动 / type+key 替换文本 / double_esc / win list·minimize·restore·focus·fill·tile·move·resize·close / open_app 记事本 |
+| helper 接入 | `lib/native.js` | `helperCommand()` 启动 `{cmd,args}` + `helperSpawnOptions()`（`windowsHide:true`） |
+| Agent 提示词 | `lib/agent.js` | `winRulesBody(settleLabel)`（Windows 静态规则：右上角最小化/最大化/关闭、Ctrl 快捷键、资源管理器、Edge、Win+S 搜索、Win+A 操作中心、`C:\Users\...` 路径、文件资源管理器打开等）与 `execRulesWin()`；`execRules()` 按平台分发；DSL 完全不变；`geo()` 在 Windows 以 `display.bounds * scaleFactor` 换算物理像素；工具结果文案按平台；`test/agent-batch.test.js` 8/8 通过，静态规则 9033 字符且无 macOS 措辞 |
+| 热词 | `lib/hotwords.js` | 按平台取词表：`SYS_TERMS_WIN` / `BUILTIN_APP_TERMS_WIN`（文件资源管理器、记事本、计算器、设置、Microsoft Edge 等） |
+| 语音 worker | `voice/voice_worker.py` | 新增 `--engine qwen3vulkan`、`--llama-server`、`--gguf-model`、`--mmproj`；`VulkanASR` 类：启动 `llama-server.exe`（`--jinja -c max_context -ngl 99 -np 1 --no-webui`，AMD/Intel 自动加 `GGML_VK_DISABLE_COOPMAT/COOPMAT2/INTEGER_DOT_PRODUCT=1`，等待 `/health` 180s）、Windows Job Object（`KILL_ON_JOB_CLOSE`，宿主强杀时 llama-server 一并退出）、`transcribe()` 优先发 `/v1/chat/completions` 的 `input_audio`（16k 单声道 WAV base64；system=热词/空），若该构建拒绝 content part 则自动回退 `/v1/audio/transcriptions`（multipart `file`）并记住选择；输出剥离 `<|...|>`、`<asr_text>` 与 `language X` 前缀；`fit_budget_vk()` 无 tokenizer 的保守预算（保生成→砍热词→裁音频尾部）；启动后用 1s 静音请求校准 `overhead`；`model_loaded` 事件带 `engine:"qwen3vulkan"`、`device`（`Vulkan0: ...`） |
+| 语音服务 | `lib/voice.js` | 引擎归一化到平台本地引擎；Windows 查找 `qwen3-asr/*.gguf`（主模型优先 Q8_0，`mmproj-*.gguf` 必选）与 `llama-server.exe`，缺失时给出明确日志与 `error` 状态；`--engine qwen3vulkan` 参数组装；`model_loaded` 日志含 Vulkan 设备 |
+| 主进程 | `main.js` | `_errLog` 用 `os.tmpdir()`；`asrProvider` 默认 `platform.localAsrProvider()`；`normAsrProvider()` 跨平台迁移；Windows 本地模型检测（GGUF 主模型 + mmproj + `silero_vad.onnx`）与缺失提示；`excludeOwners` 走 `platform.selfWindowOwners()`（win: `electron` / `dsdivex`）；`modelPackageName()` 为 `DSDiveX-models-v0.1.0-windows-x64.zip` |
+| 壳层 | `lib/glowWindow.js`、`src/settings.html`、`src/permissions.html` | 启动音：mac 仍 `afplay`，Windows 改播 `assets/glow-start.wav`（若有；没有则静默跳过，不阻塞启动）；设置页识别引擎/模型包/权限文案/关于页运行栈按平台切换；权限页 Windows 文案（只需麦克风授权 + UIPI 提示） |
+| 打包 / 取模型 | `scripts/get_models_win.ps1`、`scripts/package_win.ps1`、`scripts/package_models_win.ps1`、`requirements-win.txt` | 一键取模型（默认 hf-mirror，可 `-Endpoint` / `-Proxy http://127.0.0.1:7890` / `-Quant BF16`，或换 ModelScope 手动下）；打包 `dist\DSDiveX-win-x64\`：Electron 运行时改名为 `DSDiveX.exe` + `resources\app\` 明文目录（`native\win`、`native\llama-vulkan`）+ **内嵌 Python 运行时** `resources\python\`（基础解释器 + numpy/pillow/comtypes/onnxruntime/sounddevice，目标机器无需装 Python；`-WithPython:$false` 可关、`-PythonHome <dir>` 可指定基础 Python）；打包独立模型包 zip（`models/qwen3-asr/*.gguf` + `models/silero_vad.onnx`） |
+| 推理运行时 | `native/llama-vulkan/`（不入库） | llama.cpp **b13733** Vulkan x64 预编译包（`llama-b13733-bin-win-vulkan-x64.zip` 解压，78MB）；本机 `llama-server.exe --list-devices` 可见 `Vulkan0: AMD Radeon(TM) Graphics` |
+
+### 10.2 本机验证流水账
+
+- **helper**：`build/helper_*.py` 冒烟全部通过（含真实鼠标/键盘事件、Notepad 文本替换、窗口铺满/左右平铺/关闭、双击 Esc 300ms 事件、抓屏刻度/箭头位置目检）。
+- **提示词**：`winRulesBody` 全文无 `macOS / Dock / 聚焦 / cmd+` 字面；`node test/agent-batch.test.js` 8/8。
+- **Vulkan 运行时**：`native/llama-vulkan/llama-server.exe --version` = `version: 1.2.0-dev (build 13733)`；`--list-devices` 正常枚举 `Vulkan0: AMD Radeon(TM) Graphics`；`llama-server-impl.dll` 内含 `input_audio`、`/v1/audio/transcriptions`（注释串 `Request converted: OpenAI Transcriptions -> OpenAI Chat Completions`）与 `mtmd`（2888 处）——确认该构建支持音频多模态与两条转写路径。
+- **VAD**：`silero_vad.onnx`（`onnx-community/silero-vad` 的 `onnx/model.onnx`，2.2MB）在 `Documents\DSDiveXMODLE\models\`；实测输入 `input/state/sr` → 输出 `[1,1]` 概率，与 worker 现有 v5 调用一致。
+- **模型与端到端转写（实测通过）**：`Qwen3-ASR-0.6B-Q8_0.gguf`（804,749,536B）+ `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf`（214,392,544B）经本地代理从 `ggml-org/Qwen3-ASR-0.6B-GGUF` 下载完成，放在 `Documents\DSDiveXMODLE\models\qwen3-asr\`。`voice_worker.py --vad <silero_vad.onnx> --engine qwen3vulkan --llama-server native/llama-vulkan/llama-server.exe --gguf-model <主模型> --mmproj <mmproj> --wav <16k 单声道 wav>` 实测输出：
+  `model_loaded`（`load_ms≈2.9s`，`device: Vulkan0: AMD Radeon(TM) Graphics`，`prompt_overhead 13`，`audio_tokens_per_sec 12.5`）→ `voice_start` → `voice_end dur_ms=10496` → `final`（`asr_ms=2239`，`prompt_tokens 152`，`completion_tokens 40`，`predicted_per_second 26.05`）：
+  `He hoped there would be stew for dinner: turnips and carrots and bruised potatoes and fat mutton pieces to be ladled out in thick peppered flour-fatted sauce.`（测试音频 `Narsil/asr_dummy` 的 `1.flac` 转 16k 单声道 WAV）。
+  期间修掉两个问题：① `finally` 里在 `th.join()` 之前就 `recognizer.close()`，会打断仍在识别的请求（`WinError 10054 远程主机强迫关闭了一个现有的连接`）→ 改为 `asr_q.put(None)` → `th.join()` → 再关 llama-server，并用 `closing` 事件屏蔽关停期的错误事件；② 本机存在 `HTTP_PROXY` 时 urllib 会把 `127.0.0.1` 的请求也发给代理 → worker 对本地 llama-server 统一走 `ProxyHandler({})`。
+- **worker 错误路径**：缺 `--gguf-model` 时输出 `{"event":"error","error":"gguf_model_missing: ..."}` 并退出；`--help` 列出 `qwen3vulkan` 与三个新参数。
+- **Electron 开发态**：`npx electron .` 在 Windows 正常启动（打开设置窗口、创建托盘）；`DSD_DIAG=1` 下 `helper.info` 经 Python helper 返回前景窗口/屏幕/光标；`DSD_AUTOSTART=1` 走完「启动服务」；设置页识别引擎默认 `qwen3vulkan`。
+- **打包产物（实测）**：`scripts\package_win.ps1` → `dist\DSDiveX-win-x64\`（约 585MB：Electron 38.8.6 改名 `DSDiveX.exe` + `resources\app\` 明文 + 内嵌 `resources\python\python.exe`（3.13.14，含 numpy / Pillow / comtypes / onnxruntime / sounddevice）+ `native\llama-vulkan` 78MB）。运行 `DSD_AUTOSTART=1 dist\DSDiveX-win-x64\DSDiveX.exe` 实测：`[models] 启动前检测：已在 C://Users//…//Documents//DSDiveXMODLE//models 找到本地语音模型` → 权限全 `granted` → 热词 180 → `语音识别：本地 Qwen3-ASR-0.6B GGUF（llama.cpp Vulkan），热词 180 条` → `Qwen3-ASR-0.6B（Vulkan/llama.cpp）已加载（7584ms，上下文预算 2048 tokens，热词 1383 tokens，Vulkan0: AMD Radeon(TM) Graphics…）` → `语音监听已启动（麦克风 (Realtek(R) Audio)）`。
+- **独立模型包（实测）**：`scripts\package_models_win.ps1` → `dist\DSDiveX-models-v0.1.0-windows-x64.zip`（971,353,732B ≈ 926MB，sha256 `24954fccf1286b5aa8aa620570518a6916e18d0c5cff4fe81452543660dcb620`）；zip 内含 `README.txt`、`models/silero_vad.onnx`、`models/qwen3-asr/Qwen3-ASR-0.6B-Q8_0.gguf`、`models/qwen3-asr/mmproj-Qwen3-ASR-0.6B-Q8_0.gguf`。
+
+### 10.3 运行（开发者）
+
+```powershell
+# 1) 依赖
+py -3 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-win.txt
+npm install                      # Electron 38（国内可设 ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/）
+
+# 2) llama.cpp Vulkan 运行时（解压到 native/llama-vulkan/）
+curl.exe -L -o llama-vulkan.zip https://github.com/ggml-org/llama.cpp/releases/download/b13733/llama-b13733-bin-win-vulkan-x64.zip
+Expand-Archive llama-vulkan.zip -DestinationPath native\llama-vulkan
+native\llama-vulkan\llama-server.exe --list-devices
+
+# 3) 模型（也可不下，先用云端 DeepSeek ASR / 无语音模式）
+powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1     # 或手动放 Documents\DSDiveXMODLE\models\
+#    走代理： scripts\get_models_win.ps1 -Proxy http://127.0.0.1:7890
+#    注意：macOS 模型包里的 Qwen3-ASR-0.6B-bf16（MLX safetensors）在 Windows 不能用，这里必须是 GGUF + mmproj
+
+# 4) 启动
+npm start
+```
+
+- 无模型也可以用：设置页把识别引擎切到「云端 DeepSeek ASR」或「无语音模式（键入）」，点「启动服务」即可跑主流程。
+- 指定其他 llama-server / Python：`DSD_LLAMA_SERVER`、`DSD_HELPER_PYTHON`、`DSD_VOICE_PYTHON`、`DSD_VOICE_MODELS`。
+
+### 10.4 已知限制 / 后续可做
+
+1. **Python 运行时已内嵌（随 `package_win.ps1`）**：`resources\python\python.exe` + 依赖（取自 `.venv/Lib/site-packages`，无 .venv 时用 `pip install -r requirements-win.txt`），
+   `platform.pythonCandidates()` 优先命中它，`dist\DSDiveX-win-x64\DSDiveX.exe` 在未安装 Python 的机器上也能跑 helper 与语音 worker；基础解释器来自 `.venv\pyvenv.cfg` 的 `home`（或 `-PythonHome`）。若需要真正“官方独立发行版”，可把 `python-build-standalone` 的 `install` 目录传给 `-PythonHome`。
+2. **启动音**：`assets/glow-start.m4a` Windows 无系统命令行播放器，需提供同名 `.wav` 才会播放；缺失时静默启动。
+3. **抓屏排除覆盖层**依赖 `WDA_EXCLUDEFROMCAPTURE`（Win10 2004+）与 Chromium `setContentProtection(true)`；若干旧显卡/远程桌面下 GDI `BitBlt` 可能仍拍到覆盖层，届时可改用 `PrintWindow`/DXGI 或抓屏瞬间隐藏覆盖层。
+4. **UIPI**：以管理员身份运行的窗口（任务管理器等）无法被普通权限的 DSDiveX 操控；此时需以管理员身份运行 DSDiveX。
+5. **DPI / 多屏**：helper 入口设为 Per-Monitor V2（物理像素），`agent.js geo()` 已按 `scaleFactor` 换算；多屏负坐标/virtual desktop 仅按主屏验证过，混合 DPI 多屏建议再实测。
+6. **中文输入法**：`type` 走剪贴板粘贴，不受 IME 组词影响；但会短暂占用剪贴板（0.9s 后恢复）。
+7. **Vulkan 兼容性**：AMD/Intel 核显默认关闭 coopmat/integer-dot 扩展（可用 `DSD_VK_SAFE=1` 强制）；如果驱动过旧导致初始化失败，可在 `native/llama-vulkan/` 换 CPU 版 llama.cpp（同协议），或在设置里切云端 ASR。
+8. **模型包命名**：Windows 包 `DSDiveX-models-v0.1.0-windows-x64.zip`（与 mac 模型包同版本号约定），内容为 `models/qwen3-asr/*.gguf` + `models/silero_vad.onnx`，与 mac 包不通用。

@@ -14,3 +14,9 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# Windows：llama.cpp Vulkan 运行时（release 下载解压，见 native/win/README.md）
+native/llama-vulkan/
+
+# 构建/临时目录
+build/

@@ -1,6 +1,8 @@
 'use strict';
 const fsErr = require('fs');
-const _errLog = '/tmp/dsd_main_error.log';
+const os = require('os');
+const _nodePath = require('path');
+const _errLog = _nodePath.join(os.tmpdir(), 'dsd_main_error.log');
 process.on('uncaughtException', (e) => { try { fsErr.appendFileSync(_errLog, 'UNCAUGHT ' + ((e && e.stack) || e) + '\n'); } catch (_) {} console.error(e); });
 process.on('unhandledRejection', (e) => { try { fsErr.appendFileSync(_errLog, 'UNHANDLED ' + ((e && e.stack) || e) + '\n'); } catch (_) {} console.error(e); });
 const { app, BrowserWindow, ipcMain, screen, Tray, Menu, nativeImage } = require('electron');
@@ -31,8 +33,8 @@ const DEFAULT_CFG = {
   customParams: '', // 自定义调用参数（JSON 文本，合并进每次模型请求）
   mock: false,
   voiceEnabled: true,
-  // 语音识别：qwen3mlx=本地 Qwen3-ASR-0.6B（MLX，默认）；deepseek=云端 DeepSeek ASR（/v1/tools/asr）；sensevoice=本地旧模型
-  asrProvider: 'qwen3mlx',
+  // 语音识别：本地 Qwen3-ASR（macOS=MLX / Windows=Vulkan llama.cpp，默认）；deepseek=云端 DeepSeek ASR（/v1/tools/asr）；none=无语音模式
+  asrProvider: platform.localAsrProvider(),
   asrBaseUrl: '',   // 留空沿用 baseUrl（仅云端）
   asrApiKey: '',    // 留空沿用 apiKey（仅云端）
   // 本地 Qwen3-ASR 热词上下文（上限 180 条）
@@ -43,10 +45,11 @@ const DEFAULT_CFG = {
 };
 
 function normAsrProvider(v) {
-  // 本地 Qwen3-ASR（MLX）/ 云端 DeepSeek ASR / 无语音模式（none，键入使用）；旧值 local / sensevoice 一律迁移到 Qwen3-ASR
+  // 本地 Qwen3-ASR（macOS=MLX / Windows=Vulkan llama.cpp）/ 云端 DeepSeek ASR / 无语音模式（none，键入使用）；
+  // 旧值 local / sensevoice 以及另一平台的本地引擎名一律迁移到当前平台的本地引擎
   const t = String(v || '').toLowerCase();
   if (t === 'none') return 'none';
-  return t === 'deepseek' ? 'deepseek' : 'qwen3mlx';
+  return t === 'deepseek' ? 'deepseek' : platform.localAsrProvider();
 }
 
 let cfg = Object.assign({}, DEFAULT_CFG);
@@ -64,6 +67,7 @@ function setServiceState(patch) {
 }
 
 // 独立模型包：解压到“文档/DSDiveXMODLE/”生成 文档/DSDiveXMODLE/models/...；启动前检测该位置
+// Windows 包：models/qwen3-asr/*.gguf（主模型 Qwen3-ASR-0.6B-*.gguf + mmproj-*.gguf）与 models/silero_vad.onnx
 const MODEL_PKG_NAME = platform.modelPackageName();
 const MODEL_ROOT_NAME = 'DSDiveXMODLE';
 const LOCAL_MODEL_SUBDIR = 'Qwen3-ASR-0.6B-bf16';
@@ -78,15 +82,46 @@ const LOCAL_MODEL_FILES = [
   'Qwen3-ASR-0.6B-bf16/merges.txt',
   'silero_vad.onnx',
 ];
+const WIN_MODEL_SUBDIRS = ['qwen3-asr', 'Qwen3-ASR-0.6B-GGUF', 'qwen3-asr-gguf', ''];
 function localModelExtractDir() { return path.join(app.getPath('documents'), MODEL_ROOT_NAME); }
 function localModelsDir() { return path.join(localModelExtractDir(), 'models'); }
+// Windows: 在模型目录内定位 Qwen3-ASR GGUF（主模型 + mmproj 音频投影）
+function findWinModels(dir) {
+  let found = null;
+  for (const sub of WIN_MODEL_SUBDIRS) {
+    const d = sub ? path.join(dir, sub) : dir;
+    let names = [];
+    try { names = fs.readdirSync(d); } catch (_) { continue; }
+    const ggufs = names.filter((n) => /\.gguf$/i.test(n));
+    const mm = ggufs.find((n) => /^mmproj/i.test(n));
+    const mains = ggufs.filter((n) => !/^mmproj/i.test(n));
+    if (mains.length && (!found || !found.main)) {
+      const mainName = mains.find((n) => /q8_0/i.test(n)) || mains.sort()[0];
+      found = Object.assign(found || {}, { dir: d, main: path.join(d, mainName) });
+    }
+    if (mm && (!found || !found.mmproj)) found = Object.assign(found || {}, { dir: d, mmproj: path.join(d, mm) });
+    if (found && found.main && found.mmproj) break;
+  }
+  return found || {};
+}
 function checkLocalModels() {
   const dir = localModelsDir();
+  if (platform.isWin) {
+    const f = findWinModels(dir);
+    const missing = [];
+    if (!f.main) missing.push('qwen3-asr/Qwen3-ASR-0.6B-*.gguf');
+    if (!f.mmproj) missing.push('qwen3-asr/mmproj-*.gguf');
+    try { if (!fs.existsSync(path.join(dir, 'silero_vad.onnx'))) missing.push('silero_vad.onnx'); } catch (_) { missing.push('silero_vad.onnx'); }
+    return { dir, ok: missing.length === 0, missing, kind: 'gguf', main: f.main || '', mmproj: f.mmproj || '', vad: path.join(dir, 'silero_vad.onnx') };
+  }
   const missing = LOCAL_MODEL_FILES.filter((rel) => { try { return !fs.existsSync(path.join(dir, rel)); } catch (_) { return true; } });
-  return { dir, ok: missing.length === 0, missing };
+  return { dir, ok: missing.length === 0, missing, kind: 'mlx' };
 }
 function modelMissingMessage(mc) {
   const miss = mc && mc.missing && mc.missing.length ? `，缺少：${mc.missing.join('、')}` : '';
+  if (platform.isWin) {
+    return `未找到本地语音模型（${mc.dir}）${miss}。请下载独立模型包 ${MODEL_PKG_NAME} 并解压到 ${localModelExtractDir()}/（解压后应得到 models/qwen3-asr/*.gguf 与 models/silero_vad.onnx）`;
+  }
   return `未找到本地语音模型（${mc.dir}）${miss}。请下载独立模型包 ${MODEL_PKG_NAME} 并解压到 ${localModelExtractDir()}/（解压后应得到 models/Qwen3-ASR-0.6B-bf16 与 models/silero_vad.onnx）`;
 }
 
@@ -224,14 +259,22 @@ async function startVoice(muteMs) {
   if (!voice || cfg.voiceEnabled === false || !serviceOn || normAsrProvider(cfg.asrProvider) === 'none') return;
   const seq = ++voiceStartSeq;
   let asr;
-  try { asr = JSON.parse(asrSnapshot()); } catch (_) { asr = { provider: 'qwen3mlx', baseUrl: 'https://api.deepseek.com', apiKey: '' }; }
-  if (asr.provider === 'qwen3mlx') {
+  try { asr = JSON.parse(asrSnapshot()); } catch (_) { asr = { provider: platform.localAsrProvider(), baseUrl: 'https://api.deepseek.com', apiKey: '' }; }
+  if (asr.provider !== 'deepseek') {
     const mc = checkLocalModels();
     if (!mc.ok) {
       const msg = modelMissingMessage(mc);
       console.log('[models] ' + msg);
       try { if (agent) agent.log(msg, 'warn'); } catch (_) {}
       lastVoiceState = { state: 'error', message: '未找到语音模型包，请解压到 ' + mc.dir };
+      broadcast('voice', lastVoiceState);
+      return;
+    }
+    if (asr.provider === 'qwen3vulkan' && !platform.firstExisting(platform.llamaServerCandidates(path.join(__dirname)))) {
+      const msg = '未找到 llama-server（Vulkan 语音后端）：请确认 native/llama-vulkan/llama-server.exe 存在，或设置环境变量 DSD_LLAMA_SERVER';
+      console.log('[models] ' + msg);
+      try { if (agent) agent.log(msg, 'warn'); } catch (_) {}
+      lastVoiceState = { state: 'error', message: '缺少 llama-server（Vulkan 语音后端）' };
       broadcast('voice', lastVoiceState);
       return;
     }
@@ -371,7 +414,7 @@ function initAgent() {
   if (agent) return agent;
   agent = new Agent({
     cfg, helper, logDir: path.join(app.getPath('userData'), 'runs'),
-    excludePid: process.pid, excludeOwners: ['Electron', 'dsdivex-mac', 'DSDiveX'],
+    excludePid: process.pid, excludeOwners: platform.selfWindowOwners(),
   });
   agent.on('status', (s) => broadcast('status', s));
   agent.on('log', (l) => broadcast('log', l));
@@ -555,14 +598,14 @@ app.whenReady().then(async () => {
     console.log(`[models] 启动前检测：已在 ${mcStart.dir} 找到本地语音模型`);
   } else {
     console.log('[models] 启动前检测：' + modelMissingMessage(mcStart));
-    if (normAsrProvider(cfg.asrProvider) === 'qwen3mlx') {
+    if (normAsrProvider(cfg.asrProvider) !== 'deepseek') {
       lastVoiceState = { state: 'error', message: '未找到语音模型包，请解压到 ' + mcStart.dir };
     }
   }
   if (normAsrProvider(cfg.asrProvider) === 'none') {
     lastVoiceState = { state: 'off', message: '无语音模式（键入）' };
   }
-  const excludeOwners = ['Electron', 'dsdivex-mac', 'DSDiveX'];
+  const excludeOwners = platform.selfWindowOwners();
 
   helper = new NativeHelper();
   helper.onEvent((ev) => {

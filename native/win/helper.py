@@ -1,0 +1,2155 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""DSDiveX Windows helper (protocol v1, see docs/helper-protocol.md).
+
+Long-lived stdin/stdout JSON-lines helper for the Windows port:
+  capture (GDI BitBlt + 0-1000 rulers + magnified pointer + JPEG q=0.68),
+  SendInput mouse/keyboard, clipboard paste, window management, UI Automation
+  control tree (comtypes -> UIAutomationCore), event-driven wait_ui (frame diff +
+  WinEvent hooks), global double-Esc hook, Start-Menu app discovery.
+
+Kept dependency-light: Python 3.11+ with pillow + comtypes. The Electron main
+process resolves this script through lib/platform.js (`helperCommand`).
+"""
+import base64
+import ctypes
+import ctypes.wintypes as wt
+import gc
+import io
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+
+# ---------------------------------------------------------------------------
+# DPI awareness: work in physical pixels everywhere (logical == physical).
+# ---------------------------------------------------------------------------
+try:
+    ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PER_MONITOR_AWARE
+except Exception:
+    try:
+        ctypes.windll.user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+except Exception:
+    pass
+
+from PIL import Image, ImageDraw, ImageFont, ImageFilter  # noqa: E402
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+
+LRESULT = ctypes.c_ssize_t
+ULONG_PTR = ctypes.c_size_t
+WNDENUMPROC = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+# ---- user32 signatures (64-bit safe) ----
+user32.GetForegroundWindow.restype = wt.HWND
+user32.GetForegroundWindow.argtypes = []
+user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+user32.GetWindowThreadProcessId.restype = wt.DWORD
+user32.GetWindowTextLengthW.argtypes = [wt.HWND]
+user32.GetWindowTextLengthW.restype = ctypes.c_int
+user32.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+user32.GetWindowTextW.restype = ctypes.c_int
+user32.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ctypes.c_int]
+user32.GetClassNameW.restype = ctypes.c_int
+user32.IsWindowVisible.argtypes = [wt.HWND]
+user32.IsWindow.argtypes = [wt.HWND]
+user32.IsIconic.argtypes = [wt.HWND]
+user32.IsZoomed.argtypes = [wt.HWND]
+user32.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+user32.SetForegroundWindow.argtypes = [wt.HWND]
+user32.BringWindowToTop.argtypes = [wt.HWND]
+user32.SetFocus.argtypes = [wt.HWND]
+user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.SendMessageTimeoutW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM, wt.UINT, wt.UINT, ctypes.POINTER(ctypes.c_size_t)]
+user32.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+user32.GetWindowLongW.restype = ctypes.c_long
+user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+user32.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+user32.GetCursorPos.argtypes = [ctypes.POINTER(wt.POINT)]
+user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+user32.SystemParametersInfoW.argtypes = [wt.UINT, wt.UINT, ctypes.c_void_p, wt.UINT]
+user32.WindowFromPoint.restype = wt.HWND
+user32.WindowFromPoint.argtypes = [wt.POINT]
+user32.FindWindowExW.argtypes = [wt.HWND, wt.HWND, wt.LPCWSTR, wt.LPCWSTR]
+user32.FindWindowExW.restype = wt.HWND
+user32.GetWindow.argtypes = [wt.HWND, wt.UINT]
+user32.GetWindow.restype = wt.HWND
+gdi32.SetStretchBltMode.argtypes = [wt.HDC, ctypes.c_int]
+user32.GetAncestor.argtypes = [wt.HWND, wt.UINT]
+user32.GetAncestor.restype = wt.HWND
+user32.AttachThreadInput.argtypes = [wt.DWORD, wt.DWORD, wt.BOOL]
+user32.GetWindowThreadProcessId.restype = wt.DWORD
+user32.OpenClipboard.argtypes = [wt.HWND]
+user32.CloseClipboard.argtypes = []
+user32.EmptyClipboard.argtypes = []
+user32.GetClipboardData.argtypes = [wt.UINT]
+user32.GetClipboardData.restype = wt.HANDLE
+user32.SetClipboardData.argtypes = [wt.UINT, wt.HANDLE]
+user32.SetClipboardData.restype = wt.HANDLE
+user32.IsClipboardFormatAvailable.argtypes = [wt.UINT]
+user32.GetDC.argtypes = [wt.HWND]
+user32.GetDC.restype = wt.HDC
+user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
+user32.GetWindowDC.argtypes = [wt.HWND]
+user32.GetWindowDC.restype = wt.HDC
+user32.PrintWindow.argtypes = [wt.HWND, wt.HDC, wt.UINT]
+user32.keybd_event.argtypes = [wt.BYTE, wt.BYTE, wt.DWORD, ULONG_PTR]
+user32.MapVirtualKeyW.argtypes = [wt.UINT, wt.UINT]
+user32.MapVirtualKeyW.restype = wt.UINT
+user32.VkKeyScanW.argtypes = [wt.WCHAR]
+user32.VkKeyScanW.restype = ctypes.c_short
+
+kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
+kernel32.OpenProcess.restype = wt.HANDLE
+kernel32.CloseHandle.argtypes = [wt.HANDLE]
+kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
+kernel32.GlobalAlloc.argtypes = [wt.UINT, ctypes.c_size_t]
+kernel32.GlobalAlloc.restype = wt.HGLOBAL
+kernel32.GlobalLock.argtypes = [wt.HGLOBAL]
+kernel32.GlobalLock.restype = ctypes.c_void_p
+kernel32.GlobalUnlock.argtypes = [wt.HGLOBAL]
+kernel32.GlobalSize.argtypes = [wt.HGLOBAL]
+kernel32.GlobalSize.restype = ctypes.c_size_t
+kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+kernel32.GetModuleHandleW.restype = wt.HMODULE
+kernel32.GetCurrentThreadId.restype = wt.DWORD
+kernel32.GetTickCount.restype = wt.DWORD
+
+gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
+gdi32.CreateCompatibleDC.restype = wt.HDC
+gdi32.CreateCompatibleBitmap.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int]
+gdi32.CreateCompatibleBitmap.restype = wt.HBITMAP
+gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
+gdi32.SelectObject.restype = wt.HGDIOBJ
+gdi32.BitBlt.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HDC, ctypes.c_int, ctypes.c_int, wt.DWORD]
+gdi32.StretchBlt.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD]
+gdi32.GetDIBits.argtypes = [wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT, ctypes.c_void_p, ctypes.c_void_p, wt.UINT]
+gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
+gdi32.DeleteDC.argtypes = [wt.HDC]
+
+shell32.ShellExecuteW.argtypes = [wt.HWND, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, wt.LPCWSTR, ctypes.c_int]
+shell32.ShellExecuteW.restype = wt.HINSTANCE
+
+dwmapi.DwmGetWindowAttribute.argtypes = [wt.HWND, wt.DWORD, ctypes.c_void_p, wt.DWORD]
+dwmapi.DwmGetWindowAttribute.restype = ctypes.c_long
+
+SRCCOPY = 0x00CC0020
+SRCCOPY_CAPTURE = 0x00CC0020 | 0x40000000  # CAPTUREBLT
+DIB_RGB_COLORS = 0
+
+# ---------------------------------------------------------------------------
+# Output / events
+# ---------------------------------------------------------------------------
+_out_lock = threading.Lock()
+
+
+def _write(obj):
+    line = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    with _out_lock:
+        try:
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+        except Exception:
+            pass
+
+
+def emit_response(rid, obj):
+    if rid is not None:
+        obj = dict(obj)
+        obj["id"] = rid
+    _write(obj)
+
+
+def emit_event(obj):
+    _write(obj)
+
+
+def log_err(msg):
+    try:
+        sys.stderr.write(str(msg) + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+# ---------------------------------------------------------------------------
+# Process / app name helpers
+# ---------------------------------------------------------------------------
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+EXE_NAME_CN = {
+    "explorer": "文件资源管理器",
+    "notepad": "记事本",
+    "notepad++": "Notepad++",
+    "calc": "计算器",
+    "calculatorapp": "计算器",
+    "calculator": "计算器",
+    "systemsettings": "设置",
+    "msedge": "Microsoft Edge",
+    "chrome": "Google Chrome",
+    "firefox": "Mozilla Firefox",
+    "cmd": "命令提示符",
+    "windowsterminal": "终端",
+    "wt": "终端",
+    "powershell": "Windows PowerShell",
+    "pwsh": "PowerShell",
+    "mspaint": "画图",
+    "taskmgr": "任务管理器",
+    "control": "控制面板",
+    "snippingtool": "截图工具",
+    "code": "Visual Studio Code",
+    "wechat": "微信",
+    "weixin": "微信",
+    "qq": "QQ",
+    "dingtalk": "钉钉",
+    "feishu": "飞书",
+    "lark": "飞书",
+    "wps": "WPS Office",
+    "winword": "Microsoft Word",
+    "excel": "Microsoft Excel",
+    "powerpnt": "Microsoft PowerPoint",
+    "vlc": "VLC media player",
+    "electron": "Electron",
+}
+
+ALIASES = {
+    "记事本": "notepad", "便签": "notepad", "notepad": "notepad",
+    "计算器": "calc", "calculator": "calc", "calc": "calc",
+    "设置": "systemsettings", "系统设置": "systemsettings", "settings": "systemsettings",
+    "文件资源管理器": "explorer", "资源管理器": "explorer", "此电脑": "explorer", "explorer": "explorer",
+    "浏览器": "msedge", "edge": "msedge", "microsoft edge": "msedge", "msedge": "msedge",
+    "chrome": "chrome", "谷歌浏览器": "chrome", "google chrome": "chrome",
+    "firefox": "firefox", "火狐": "firefox",
+    "终端": "wt", "terminal": "wt", "windows terminal": "wt",
+    "命令提示符": "cmd", "cmd": "cmd", "命令提示符窗口": "cmd",
+    "powershell": "powershell",
+    "画图": "mspaint", "mspaint": "mspaint", "paint": "mspaint",
+    "任务管理器": "taskmgr", "task manager": "taskmgr",
+    "控制面板": "control", "control panel": "control",
+    "截图工具": "snippingtool", "snipping tool": "snippingtool",
+    "记事本应用": "notepad",
+    "微信": "wechat", "weixin": "wechat", "wechat": "wechat",
+    "qq": "qq", "钉钉": "dingtalk", "飞书": "feishu",
+    "vscode": "code", "vs code": "code", "visual studio code": "code", "code": "code",
+}
+for _cn, _en in list(ALIASES.items()):
+    if _en in EXE_NAME_CN:
+        ALIASES.setdefault(_en, _en)
+
+_proc_cache = {}
+_proc_cache_lock = threading.Lock()
+
+
+def _file_description(path, base):
+    """Best-effort localized FileDescription via version.dll (cached)."""
+    key = path.lower()
+    with _proc_cache_lock:
+        hit = _proc_cache.get(key)
+        if hit is not None:
+            return hit
+    desc = ""
+    try:
+        ver = ctypes.WinDLL("version", use_last_error=True)
+        ver.GetFileVersionInfoSizeW.argtypes = [wt.LPCWSTR, ctypes.POINTER(wt.DWORD)]
+        ver.GetFileVersionInfoSizeW.restype = wt.DWORD
+        ver.GetFileVersionInfoW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.c_void_p]
+        ver.GetFileVersionInfoW.restype = wt.BOOL
+        ver.VerQueryValueW.argtypes = [ctypes.c_void_p, wt.LPCWSTR, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wt.UINT)]
+        ver.VerQueryValueW.restype = wt.BOOL
+        dummy = wt.DWORD(0)
+        size = ver.GetFileVersionInfoSizeW(path, ctypes.byref(dummy))
+        if size:
+            buf = ctypes.create_string_buffer(size)
+            if ver.GetFileVersionInfoW(path, 0, size, buf):
+                langs = []
+                # try common translations first, then let VerQueryValue resolve
+                for lang in (0x0804, 0x0409, 0x0000):
+                    ptr = ctypes.c_void_p()
+                    n = wt.UINT(0)
+                    sub = r"\StringFileInfo\%04x04b0\FileDescription" % lang
+                    if ver.VerQueryValueW(buf, sub, ctypes.byref(ptr), ctypes.byref(n)) and n.value and ptr.value:
+                        s = ctypes.wstring_at(ptr.value)
+                        if s.strip():
+                            desc = s.strip()
+                            break
+    except Exception:
+        desc = ""
+    with _proc_cache_lock:
+        _proc_cache[key] = desc
+    return desc
+
+
+def proc_bundle(pid):
+    """Return (exe_base_lower, exe_path, display_name) for pid."""
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not h:
+        return ("", "", "")
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        n = wt.DWORD(1024)
+        if not kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+            return ("", "", "")
+        path = buf.value
+        base = os.path.splitext(os.path.basename(path))[0]
+        low = base.lower()
+        desc = _file_description(path, base)
+        name = EXE_NAME_CN.get(low) or desc or base
+        return (low, path, name)
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def front_info():
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return {"pid": -1, "name": "", "bundle": ""}, 0
+    pid = wt.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    bundle, _p, name = proc_bundle(pid.value)
+    return {"pid": int(pid.value), "name": name, "bundle": bundle}, hwnd
+
+
+# ---------------------------------------------------------------------------
+# Window enumeration
+# ---------------------------------------------------------------------------
+def _win_title(hwnd):
+    n = user32.GetWindowTextLengthW(hwnd)
+    if n <= 0:
+        return ""
+    buf = ctypes.create_unicode_buffer(n + 2)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value or ""
+
+
+def _win_class(hwnd):
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, buf, 255)
+    return buf.value or ""
+
+
+def _is_cloaked(hwnd):
+    try:
+        cloaked = wt.DWORD(0)
+        hr = dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        return hr == 0 and cloaked.value != 0
+    except Exception:
+        return False
+
+
+def _win_rect(hwnd):
+    r = wt.RECT()
+    hr = dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r))  # EXTENDED_FRAME_BOUNDS
+    if hr != 0:
+        if not user32.GetWindowRect(hwnd, ctypes.byref(r)):
+            return (0, 0, 0, 0)
+    return (r.left, r.top, r.right - r.left, r.bottom - r.top)
+
+
+def primary_size():
+    return (max(1, user32.GetSystemMetrics(0)), max(1, user32.GetSystemMetrics(1)))
+
+
+SHELL_CLASSES = {
+    "progman", "workerw", "shell_traywnd", "shell_secondarytraywnd", "windows.ui.core.corewindow",
+    "applicationmanager_desktopwindow", "foregroundstaging", "multitaskingviewframe",
+    "xamlexplorer", "startmenuexperiencehost", "searchhost", "searchapp", "usernamelesswindow",
+    "tasklistthumbnailwnd", "windows.internal.shell.inputapp", "notifyiconoverflowwindow",
+}
+SKIP_BASES = {"textinputhost", "searchhost", "searchapp", "startmenuexperiencehost", "shellexperiencehost", "lockapp", "dwminit"}
+
+
+def _own_pid_set():
+    s = {os.getpid(), os.getppid()}
+    return s
+
+
+def _collect_windows(include_minimized=False, exclude_pid=-1, exclude_owners=None, limit=64):
+    """Normal top-level windows (visible, not cloaked, reasonable size), excluding own Electron windows."""
+    own = _own_pid_set()
+    if exclude_pid and exclude_pid > 0:
+        own.add(int(exclude_pid))
+    ex_owners = set((o or "").strip().lower() for o in (exclude_owners or []) if o)
+    out = []
+    sw, sh = primary_size()
+
+    def cb(hwnd, lparam):
+        if len(out) >= limit:
+            return False
+        try:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            if _is_cloaked(hwnd):
+                return True
+            style = user32.GetWindowLongW(hwnd, -16) & 0xFFFFFFFF
+            exstyle = user32.GetWindowLongW(hwnd, -20) & 0xFFFFFFFF
+            if (style & 0x40000000):  # WS_CHILD
+                return True
+            if exstyle & 0x00000080:  # WS_EX_TOOLWINDOW
+                return True
+            cls = _win_class(hwnd).lower()
+            if cls in SHELL_CLASSES:
+                return True
+            pid = wt.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value in own:
+                return True
+            bundle, _path, name = proc_bundle(pid.value)
+            if not bundle or bundle in SKIP_BASES:
+                return True
+            if bundle in ex_owners or name.lower() in ex_owners:
+                return True
+            if bundle == "applicationframehost":
+                # UWP window host: attribute to the hosted CoreWindow process when possible
+                try:
+                    child = user32.FindWindowExW(hwnd, None, "Windows.UI.Core.CoreWindow", None)
+                    if child:
+                        cpid = wt.DWORD(0)
+                        user32.GetWindowThreadProcessId(child, ctypes.byref(cpid))
+                        cb2, _p2, cn = proc_bundle(cpid.value)
+                        if cb2:
+                            bundle, name = cb2, cn
+                except Exception:
+                    pass
+            title = _win_title(hwnd)
+            if cls == "applicationframewindow" and not title:
+                return True
+            minimized = bool(user32.IsIconic(hwnd))
+            if minimized and not include_minimized:
+                return True
+            x, y, w, h = _win_rect_full(hwnd, minimized)
+            if w < 60 or h < 40:
+                return True
+            out.append({
+                "id": int(hwnd), "pid": int(pid.value), "app": name, "bundle": bundle,
+                "title": title, "x": x, "y": y, "w": w, "h": h, "minimized": minimized,
+            })
+        except Exception:
+            pass
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cb), 0)
+    return out
+
+
+def _norm_rect(x, y, w, h, sw=None, sh=None):
+    if sw is None:
+        sw, sh = primary_size()
+    return {
+        "x": int(round(x / sw * 1000)), "y": int(round(y / sh * 1000)),
+        "w": int(round(w / sw * 1000)), "h": int(round(h / sh * 1000)),
+    }
+
+
+class WINDOWPLACEMENT(ctypes.Structure):
+    _fields_ = [("length", wt.UINT), ("flags", wt.UINT), ("showCmd", wt.UINT),
+                ("ptMinPosition", wt.POINT), ("ptMaxPosition", wt.POINT), ("rcNormalPosition", wt.RECT)]
+
+
+user32.GetWindowPlacement.argtypes = [wt.HWND, ctypes.POINTER(WINDOWPLACEMENT)]
+user32.GetWindowPlacement.restype = wt.BOOL
+
+
+def _win_rect_full(hwnd, minimized=False):
+    x, y, w, h = _win_rect(hwnd)
+    if minimized:
+        try:
+            wp = WINDOWPLACEMENT()
+            wp.length = ctypes.sizeof(WINDOWPLACEMENT)
+            if user32.GetWindowPlacement(hwnd, ctypes.byref(wp)):
+                r = wp.rcNormalPosition
+                rw, rh = r.right - r.left, r.bottom - r.top
+                if rw > 60 and rh > 40:
+                    return (r.left, r.top, rw, rh)
+        except Exception:
+            pass
+    return (x, y, w, h)
+
+
+def _norm_frame_rect(x, y, w, h):
+    """Normalized rect relative to primary screen (like mac CGWindow/display bounds)."""
+    return _norm_rect(x, y, w, h)
+
+
+def _running_from_windows(wins, front_pid, limit=60):
+    running = []
+    seen = set()
+    for w in wins:
+        if w["pid"] in seen:
+            continue
+        seen.add(w["pid"])
+        has_win = any((not ww["minimized"]) for ww in wins if ww["pid"] == w["pid"])
+        running.append({
+            "pid": w["pid"], "name": w["app"], "bundle": w["bundle"],
+            "active": w["pid"] == front_pid, "hidden": False, "hasWin": has_win,
+        })
+        if len(running) >= limit:
+            break
+    return running
+
+
+# ---------------------------------------------------------------------------
+# App discovery (Start Menu .lnk) + launching
+# ---------------------------------------------------------------------------
+_installed_cache = None
+_installed_lock = threading.Lock()
+BUILTIN_INSTALLED = [
+    ("文件资源管理器", "explorer", "explorer.exe"),
+    ("记事本", "notepad", "notepad.exe"),
+    ("计算器", "calc", "calc.exe"),
+    ("设置", "settings", "ms-settings:"),
+    ("Microsoft Edge", "msedge", "msedge.exe"),
+    ("命令提示符", "cmd", "cmd.exe"),
+    ("任务管理器", "taskmgr", "taskmgr.exe"),
+    ("控制面板", "control", "control.exe"),
+    ("画图", "paint", "mspaint.exe"),
+    ("截图工具", "snip", "snippingtool.exe"),
+    ("终端", "wt", "wt.exe"),
+]
+_SKIP_LNK_WORDS = ("uninstall", "卸载", "readme", "帮助", "help", "website", "manual", "license", "许可", "release notes", "更新日志")
+
+
+def _shell_create_shortcut():
+    try:
+        import comtypes.client
+        shell = comtypes.client.CreateObject("WScript.Shell")
+        return shell
+    except Exception:
+        return None
+
+
+def _scan_lnk_dir(root, shell, out, seen):
+    try:
+        for dirpath, _dirs, files in os.walk(root):
+            for f in files:
+                if not f.lower().endswith(".lnk"):
+                    continue
+                name = os.path.splitext(f)[0].strip()
+                low = name.lower()
+                if not name or any(k in low for k in _SKIP_LNK_WORDS):
+                    continue
+                full = os.path.join(dirpath, f)
+                target = ""
+                desc = ""
+                if shell is not None:
+                    try:
+                        sc = shell.CreateShortcut(full)
+                        target = (sc.TargetPath or "").strip()
+                        desc = (sc.Description or "").strip()
+                    except Exception:
+                        target = ""
+                tl = target.lower()
+                if tl.endswith((".chm", ".txt", ".pdf", ".html", ".htm", ".url", ".msc")):
+                    continue
+                if "uninstall" in tl or "unins" in os.path.basename(tl):
+                    continue
+                key = name.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                bundle = os.path.splitext(os.path.basename(target))[0].lower() if target else ""
+                out.append({"name": name, "alias": os.path.splitext(os.path.basename(f))[0], "bundle": bundle, "path": full, "target": target})
+    except Exception:
+        pass
+
+
+def installed_apps():
+    global _installed_cache
+    with _installed_lock:
+        if _installed_cache is not None:
+            return _installed_cache
+        out = []
+        seen = set()
+        shell = _shell_create_shortcut()
+        roots = []
+        for env in ("ProgramData", "APPDATA"):
+            base = os.environ.get(env)
+            if base:
+                roots.append(os.path.join(base, "Microsoft", "Windows", "Start Menu", "Programs"))
+        for r in roots:
+            if os.path.isdir(r):
+                _scan_lnk_dir(r, shell, out, seen)
+        # built-in essentials (always present at the front of the list for hotwords / agent)
+        front = []
+        for name, alias, target in BUILTIN_INSTALLED:
+            low = name.lower()
+            if low in seen or alias in seen:
+                continue
+            seen.add(low)
+            seen.add(alias)
+            front.append({"name": name, "alias": alias, "bundle": alias, "path": "", "target": target})
+        out.sort(key=lambda a: a["name"].lower())
+        _installed_cache = front + out
+        return _installed_cache
+
+
+def _query_variants(q):
+    q = (q or "").strip().strip('"“”\'')
+    if not q:
+        return []
+    low = q.lower()
+    vs = [low]
+    if low in ALIASES:
+        vs.append(ALIASES[low])
+    # also try alias-dict keys contained in query (e.g. "打开记事本")
+    for k, v in ALIASES.items():
+        if k in low and v not in vs:
+            vs.append(v)
+    return vs
+
+
+def _match_running_app(query, wins=None):
+    qs = _query_variants(query)
+    if not qs:
+        return None
+    if wins is None:
+        wins = _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"])
+    by_pid = {}
+    for w in wins:
+        by_pid.setdefault(w["pid"], []).append(w)
+    # exact / contains on app name, bundle, title
+    best = None
+    for pid, ws in by_pid.items():
+        app = ws[0]["app"]
+        bundle = ws[0]["bundle"]
+        title = " ".join(w["title"] for w in ws)
+        al = app.lower()
+        bl = bundle.lower()
+        tl = title.lower()
+        score = 0
+        for q in qs:
+            if q == al or q == bl:
+                score = max(score, 100)
+            elif al and (q in al or al in q):
+                score = max(score, 80)
+            elif bl and (q == bl or q in bl or bl in q):
+                score = max(score, 70)
+            elif tl and q in tl:
+                score = max(score, 40)
+        if score and (best is None or score > best[0]):
+            best = (score, pid, ws)
+    if best:
+        return {"pid": best[1], "windows": best[2], "name": best[2][0]["app"], "bundle": best[2][0]["bundle"]}
+    return None
+
+
+def _launch_target(target):
+    if not target:
+        return False
+    try:
+        if target.lower().startswith(("ms-settings:", "shell:")):
+            os.startfile(target)  # noqa
+            return True
+        if os.path.exists(target):
+            os.startfile(target)  # noqa
+            return True
+        # bare exe name / command on PATH
+        subprocess.Popen([target], close_fds=True,
+                         creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+        return True
+    except Exception:
+        try:
+            r = shell32.ShellExecuteW(None, "open", target, None, None, 1)
+            return int(r) > 32
+        except Exception:
+            return False
+
+
+def _wait_for_new_window(query, pid_hint=None, timeout=4.0):
+    qs = _query_variants(query)
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        wins = _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"])
+        if pid_hint:
+            for w in wins:
+                if w["pid"] == pid_hint:
+                    return w
+        for w in wins:
+            al, bl, tl = w["app"].lower(), w["bundle"].lower(), (w["title"] or "").lower()
+            for q in qs:
+                if q and (q in al or q == bl or q in tl or (al and al in q)):
+                    return w
+        time.sleep(0.12)
+    return None
+
+
+def force_foreground(hwnd, pid=None):
+    try:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        fg = user32.GetForegroundWindow()
+        if fg == hwnd:
+            return True
+        # alt-key tap unlocks SetForegroundWindow for background processes
+        user32.keybd_event(0x12, 0, 0, 0)
+        user32.keybd_event(0x12, 0, 2, 0)
+        cur_tid = kernel32.GetCurrentThreadId()
+        fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+        tgt_tid = user32.GetWindowThreadProcessId(hwnd, None)
+        attached = []
+        for tid in (fg_tid, tgt_tid):
+            if tid and tid != cur_tid and tid not in attached:
+                if user32.AttachThreadInput(cur_tid, tid, True):
+                    attached.append(tid)
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+            user32.SetForegroundWindow(hwnd)
+            user32.SetFocus(hwnd)
+        finally:
+            for tid in attached:
+                user32.AttachThreadInput(cur_tid, tid, False)
+        time.sleep(0.08)
+        fg2 = user32.GetForegroundWindow()
+        if fg2 == hwnd:
+            return True
+        if pid:
+            fpid = wt.DWORD(0)
+            user32.GetWindowThreadProcessId(fg2, ctypes.byref(fpid))
+            if fpid.value == pid:
+                return True
+        return False
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Mouse / keyboard input (SendInput)
+# ---------------------------------------------------------------------------
+class MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD), ("dwFlags", wt.DWORD),
+                ("time", wt.DWORD), ("dwExtraInfo", ULONG_PTR)]
+
+
+class KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD), ("time", wt.DWORD),
+                ("dwExtraInfo", ULONG_PTR)]
+
+
+class HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [("uMsg", wt.DWORD), ("wParamL", wt.WORD), ("wParamH", wt.WORD)]
+
+
+class INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _fields_ = [("type", wt.DWORD), ("u", INPUTUNION)]
+
+
+user32.SendInput.argtypes = [wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+user32.SendInput.restype = wt.UINT
+
+INPUT_MOUSE = 0
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+KEYEVENTF_EXTENDEDKEY = 0x0001
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+MOUSEEVENTF_WHEEL = 0x0800
+
+
+def _send_inputs(arr):
+    if not arr:
+        return 0
+    n = len(arr)
+    buf = (INPUT * n)(*arr)
+    return int(user32.SendInput(n, buf, ctypes.sizeof(INPUT)))
+
+
+def _mouse_input(flags, dx=0, dy=0, data=0):
+    inp = INPUT()
+    inp.type = INPUT_MOUSE
+    inp.u.mi = MOUSEINPUT(dx, dy, data & 0xFFFFFFFF, flags, 0, 0)
+    return inp
+
+
+def _key_input(vk=0, scan=0, flags=0):
+    inp = INPUT()
+    inp.type = INPUT_KEYBOARD
+    inp.u.ki = KEYBDINPUT(vk, scan, flags, 0, 0)
+    return inp
+
+
+def _mouse_click(x, y, button=1, clicks=1):
+    user32.SetCursorPos(int(x), int(y))
+    time.sleep(0.02)
+    down = MOUSEEVENTF_RIGHTDOWN if button == 2 else MOUSEEVENTF_LEFTDOWN
+    up = MOUSEEVENTF_RIGHTUP if button == 2 else MOUSEEVENTF_LEFTUP
+    n = max(1, min(3, int(clicks or 1)))
+    for i in range(n):
+        _send_inputs([_mouse_input(down)])
+        time.sleep(0.02)
+        _send_inputs([_mouse_input(up)])
+        if i < n - 1:
+            time.sleep(0.06)
+    return True
+
+
+def _mouse_drag(x1, y1, x2, y2, steps=5, ms=40):
+    steps = max(1, min(30, int(steps or 5)))
+    total_ms = max(10, min(1000, int(ms or 40)))
+    user32.SetCursorPos(int(x1), int(y1))
+    time.sleep(0.03)
+    _send_inputs([_mouse_input(MOUSEEVENTF_LEFTDOWN)])
+    per = total_ms / float(steps) / 1000.0
+    for i in range(1, steps + 1):
+        t = i / float(steps)
+        user32.SetCursorPos(int(round(x1 + (x2 - x1) * t)), int(round(y1 + (y2 - y1) * t)))
+        time.sleep(per)
+    time.sleep(0.02)
+    _send_inputs([_mouse_input(MOUSEEVENTF_LEFTUP)])
+    return True
+
+
+def _mouse_scroll(x, y, direction="down", count=3, px_per_notch=45):
+    user32.SetCursorPos(int(x), int(y))
+    time.sleep(0.02)
+    n = max(1, min(10, int(count or 3)))
+    # one count == one wheel notch (120); direction down => negative delta
+    delta = -120 * n if direction != "up" else 120 * n
+    _send_inputs([_mouse_input(MOUSEEVENTF_WHEEL, data=ctypes.c_int(delta).value)])
+    return True
+
+
+VK = {
+    "backspace": 0x08, "tab": 0x09, "enter": 0x0D, "return": 0x0D, "shift": 0x10, "ctrl": 0x11, "control": 0x11,
+    "alt": 0x12, "option": 0x12, "opt": 0x12, "pause": 0x13, "capslock": 0x14, "esc": 0x1B, "escape": 0x1B,
+    "space": 0x20, "pageup": 0x21, "pgup": 0x21, "pagedown": 0x22, "pgdn": 0x22, "end": 0x23, "home": 0x24,
+    "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "insert": 0x2D, "ins": 0x2D,
+    "delete": 0x08, "del": 0x2E, "forwarddelete": 0x2E,
+    "lwin": 0x5B, "win": 0x5B, "cmd": 0x5B, "super": 0x5B,
+    "minus": 0xBD, "equal": 0xBB, "comma": 0xBC, "period": 0xBE, "slash": 0xBF, "backslash": 0xDC,
+    "semicolon": 0xBA, "quote": 0xDE, "backquote": 0xC0, "lbracket": 0xDB, "rbracket": 0xDD,
+}
+for _i in range(1, 13):
+    VK["f%d" % _i] = 0x6F + _i
+for _c in "abcdefghijklmnopqrstuvwxyz":
+    VK[_c] = ord(_c.upper())
+for _d in "0123456789":
+    VK[_d] = ord(_d)
+_punct = {"-": 0xBD, "=": 0xBB, ",": 0xBC, ".": 0xBE, "/": 0xBF, "\\": 0xDC, ";": 0xBA, "'": 0xDE,
+          "`": 0xC0, "[": 0xDB, "]": 0xDD}
+VK.update(_punct)
+
+EXTENDED = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0x5D, 0x6F + 1}  # arrows/ins/del/win/f2 etc.
+# Extended keys in Windows: Insert/Delete/Home/End/PgUp/PgDn/arrows/NumLock/RightCtrl/RightAlt/Win keys
+EXTENDED = {0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5B, 0x5C, 0x5D, 0x90}
+
+
+def _vk_down(vk, up=False):
+    flags = KEYEVENTF_KEYUP if up else 0
+    if vk in EXTENDED:
+        flags |= KEYEVENTF_EXTENDEDKEY
+    return _key_input(vk=vk, scan=int(user32.MapVirtualKeyW(vk, 0)) & 0xFF, flags=flags)
+
+
+def _tap_key(vk, mods):
+    arr = []
+    for m in mods:
+        arr.append(_vk_down(m))
+    arr.append(_vk_down(vk))
+    arr.append(_vk_down(vk, True))
+    for m in reversed(mods):
+        arr.append(_vk_down(m, True))
+    _send_inputs(arr)
+
+
+def _parse_key_spec(spec):
+    spec = (spec or "enter").strip().lower().replace(" ", "+")
+    parts = [p for p in spec.split("+") if p]
+    mods = []
+    base = ""
+    for p in parts:
+        if p in ("cmd", "command", "commandorcontrol", "meta"):
+            vk = 0x11  # Windows: Cmd maps to Ctrl
+        elif p in ("ctrl", "control"):
+            vk = 0x11
+        elif p == "shift":
+            vk = 0x10
+        elif p in ("alt", "option", "opt"):
+            vk = 0x12
+        elif p in ("win", "super", "lwin"):
+            vk = 0x5B
+        else:
+            base = p
+            continue
+        if vk not in mods:
+            mods.append(vk)
+    return mods, VK.get(base)
+
+
+def _send_unicode_text(text):
+    arr = []
+    data = text.encode("utf-16-le")
+    for i in range(0, len(data), 2):
+        cu = int.from_bytes(data[i:i + 2], "little")
+        arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE))
+        arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+    # send in chunks to avoid overly large arrays
+    for i in range(0, len(arr), 64):
+        _send_inputs(arr[i:i + 64])
+
+
+# ---- clipboard helpers ----
+CF_UNICODETEXT = 13
+GMEM_MOVEABLE = 0x0002
+
+
+def _clip_open_retry():
+    for _ in range(20):
+        if user32.OpenClipboard(None):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _clip_get_text():
+    if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+        return None
+    if not _clip_open_retry():
+        return None
+    try:
+        h = user32.GetClipboardData(CF_UNICODETEXT)
+        if not h:
+            return None
+        p = kernel32.GlobalLock(h)
+        if not p:
+            return None
+        try:
+            return ctypes.wstring_at(p)
+        finally:
+            kernel32.GlobalUnlock(h)
+    finally:
+        user32.CloseClipboard()
+
+
+def _clip_set_text(text):
+    if not _clip_open_retry():
+        return False
+    try:
+        user32.EmptyClipboard()
+        if text is None:
+            return True
+        data = (text + "\x00").encode("utf-16-le")
+        h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not h:
+            return False
+        p = kernel32.GlobalLock(h)
+        if not p:
+            return False
+        ctypes.memmove(p, data, len(data))
+        kernel32.GlobalUnlock(h)
+        if not user32.SetClipboardData(CF_UNICODETEXT, h):
+            return False
+        return True
+    finally:
+        user32.CloseClipboard()
+
+
+def _paste_text(text, restore=True):
+    old = _clip_get_text() if restore else None
+    if not _clip_set_text(text):
+        return False
+    time.sleep(0.04)
+    _tap_key(ord("V"), [0x11])  # Ctrl+V
+    time.sleep(0.09)
+    if restore:
+        def _restore():
+            time.sleep(0.9)
+            try:
+                _clip_set_text(old)
+            except Exception:
+                pass
+        threading.Thread(target=_restore, daemon=True).start()
+    return True
+
+
+def _send_backspace_taps(n):
+    arr = []
+    for _ in range(n):
+        arr.append(_vk_down(0x08))
+        arr.append(_vk_down(0x08, True))
+    if arr:
+        _send_inputs(arr)
+    return len(arr) // 2
+
+
+# ---------------------------------------------------------------------------
+# Screen capture
+# ---------------------------------------------------------------------------
+def _grab_primary_rgb():
+    """Return (width, height, bytes BGRA) of the primary display via GDI BitBlt."""
+    sw, sh = primary_size()
+    hdc = user32.GetDC(None)
+    mem = gdi32.CreateCompatibleDC(hdc)
+    bmp = gdi32.CreateCompatibleBitmap(hdc, sw, sh)
+    old = gdi32.SelectObject(mem, bmp)
+    try:
+        ok = gdi32.BitBlt(mem, 0, 0, sw, sh, hdc, 0, 0, SRCCOPY_CAPTURE)
+        if not ok:
+            raise RuntimeError("BitBlt failed")
+        class BITMAPINFOHEADER(ctypes.Structure):
+            _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                        ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
+                        ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
+                        ("biClrImportant", wt.DWORD)]
+        bi = BITMAPINFOHEADER()
+        bi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+        bi.biWidth = sw
+        bi.biHeight = -sh  # top-down
+        bi.biPlanes = 1
+        bi.biBitCount = 32
+        bi.biCompression = 0
+        buf = ctypes.create_string_buffer(sw * sh * 4)
+        gdi32.SelectObject(mem, old)
+        lines = gdi32.GetDIBits(mem, bmp, 0, sh, buf, ctypes.byref(bi), DIB_RGB_COLORS)
+        if lines != sh:
+            raise RuntimeError("GetDIBits failed")
+        return sw, sh, bytes(buf.raw)
+    finally:
+        try:
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(mem)
+            user32.ReleaseDC(None, hdc)
+        except Exception:
+            pass
+
+
+_FONT_CACHE = {}
+
+
+def _font(px):
+    px = max(9, int(round(px)))
+    f = _FONT_CACHE.get(px)
+    if f is not None:
+        return f
+    for name in ("arialbd.ttf", "segoeuib.ttf", "msyhbd.ttc"):
+        try:
+            f = ImageFont.truetype(os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", name), px)
+            break
+        except Exception:
+            f = None
+    if f is None:
+        f = ImageFont.load_default()
+    _FONT_CACHE[px] = f
+    return f
+
+
+def _draw_rulers(img, k):
+    """0-1000 normalized rulers on left and bottom edges (white ticks/labels on translucent gray strips)."""
+    w, h = img.size
+    L = int(round(42.0 * k))
+    T = int(round(24.0 * k))
+    overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(overlay)
+    d.rectangle([0, h - T, w, h], fill=(51, 56, 66, 107))
+    d.rectangle([0, 0, L, h], fill=(51, 56, 66, 107))
+    font = _font(12.0 * k)
+    lw = max(1, int(round(1.6 * k)))
+    white = (255, 255, 255, 255)
+    # x axis: ticks from bottom strip upward, labels every 100
+    for n in range(0, 1001, 50):
+        cx = int(round(n * w / 1000.0))
+        long_ = (n % 100 == 0)
+        tick = (5.0 if long_ else 2.0) * k
+        d.line([(cx, h - T), (cx, int(round(h - T - tick)))], fill=white, width=lw)
+        if long_:
+            s = str(n)
+            bb = d.textbbox((0, 0), s, font=font)
+            tw = bb[2] - bb[0]
+            tx = min(w - tw - 2, max(2, cx - tw / 2))
+            d.text((tx, h - T + 1.0 * k), s, font=font, fill=white)
+    # y axis: ticks from left strip rightward; labels at normalized value n (0 top, 1000 bottom)
+    for n in range(0, 1001, 50):
+        cy = int(round(n * h / 1000.0))
+        long_ = (n % 100 == 0)
+        tick = (5.0 if long_ else 2.0) * k
+        d.line([(L, cy), (int(round(L + tick)), cy)], fill=white, width=lw)
+        if long_:
+            s = str(n)
+            bb = d.textbbox((0, 0), s, font=font)
+            tw = bb[2] - bb[0]
+            th = bb[3] - bb[1]
+            tx = max(1, L - 6.0 * k - tw)
+            ty = min(h - th - 1, max(1, cy - th / 2))
+            d.text((tx, ty), s, font=font, fill=white)
+    out = Image.alpha_composite(img.convert("RGBA"), overlay)
+    return out.convert("RGB")
+
+
+def _draw_mouse_marker(img, px, py, k):
+    """Magnified macOS-style arrow pointer; tip (hotspot) exactly at (px, py)."""
+    w, h = img.size
+    s = 3.0 * max(1.0, k)
+    line_w = 1.6 * s
+    hw = line_w / 2.0
+    tip_x = float(px) + hw * 0.375
+    tip_y = float(py) + hw * 0.927
+    shape = [(0, 0), (0, 17.0), (4.0, 13.2), (6.9, 19.6), (9.6, 18.4), (6.8, 12.2), (11.8, 12.2)]
+    pts = [(tip_x + x * s, tip_y + y * s) for (x, y) in shape]
+    base = img.convert("RGBA")
+    # soft drop shadow
+    shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shadow)
+    off = (2.0 * s / 3.0, 3.0 * s / 3.0)
+    sd.polygon([(x + off[0], y + off[1]) for (x, y) in pts], fill=(0, 0, 0, 160))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(7.0 * s / 3.0))
+    base = Image.alpha_composite(base, shadow)
+    d = ImageDraw.Draw(base)
+    d.polygon(pts, fill=(255, 255, 255, 255))
+    d.line(pts + [pts[0]], fill=(8, 8, 13, 255), width=max(1, int(round(line_w))), joint="curve")
+    return base.convert("RGB")
+
+
+def _jpeg_b64(img, quality=68):
+    bio = io.BytesIO()
+    img.save(bio, format="JPEG", quality=quality)
+    data = bio.getvalue()
+    return base64.b64encode(data).decode("ascii"), len(data)
+
+
+def quick_app_state():
+    front, fhwnd = front_info()
+    wins = _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"], limit=80)
+    onscreen = [w for w in wins if not w["minimized"]]
+    windows = []
+    for w in onscreen[:40]:
+        windows.append({"id": w["id"], "app": w["app"], "title": (w["title"] or "")[:60], "pid": w["pid"]})
+    running = _running_from_windows(wins, front["pid"], limit=60)
+    return {"front": front, "running": running, "windows": windows, "ts_ms": now_ms()}
+
+
+def do_capture(_obj):
+    t0 = time.time()
+    try:
+        sw, sh, raw = _grab_primary_rgb()
+        full = Image.frombuffer("RGB", (sw, sh), raw, "raw", "BGRX", 0, 1).copy()
+        t_cap = time.time()
+        app_snap = quick_app_state()
+        cur = wt.POINT()
+        user32.GetCursorPos(ctypes.byref(cur))
+        # primary origin is (0,0)
+        if os.environ.get("DSD_CAPTURE_RAW") == "1":
+            mpx = max(0, min(sw - 1, int(cur.x)))
+            mpy = max(0, min(sh - 1, int(cur.y)))
+            bio = io.BytesIO()
+            full.save(bio, format="PNG")
+            data = bio.getvalue()
+            t_end = time.time()
+            return {
+                "ok": True, "desktop_b64": base64.b64encode(data).decode("ascii"),
+                "desktop_dim": [sw, sh], "canvas_dim": [sw, sh], "desktop_bytes": len(data),
+                "full_px": [sw, sh], "mouse_px": [mpx, mpy], "mime": "image/png",
+                "app_snapshot": app_snap,
+                "capture_ms": int(round((t_cap - t0) * 1000)), "total_ms": int(round((t_end - t0) * 1000)),
+            }
+        ideal = int(round(sw * 1152.0 / 1264.0))
+        outW = max(640, min(sw, min(1920, ideal)))
+        outH = int(round(outW * float(sh) / float(sw)))
+        kRef = max(640.0, min(float(sw), min(1536.0, float(int(round(sw * 1024.0 / 1264.0))))))
+        k = max(1.0, outW / kRef)
+        img = full.resize((outW, outH), Image.LANCZOS)
+        img = _draw_rulers(img, k)
+        mpx = max(0, min(outW - 1, int(round(cur.x * outW / float(sw)))))
+        mpy = max(0, min(outH - 1, int(round(cur.y * outH / float(sh)))))
+        img = _draw_mouse_marker(img, mpx, mpy, k)
+        b64, nbytes = _jpeg_b64(img, 68)
+        t_end = time.time()
+        return {
+            "ok": True, "desktop_b64": b64, "desktop_dim": [outW, outH], "canvas_dim": [outW, outH],
+            "desktop_bytes": nbytes, "full_px": [sw, sh], "mouse_px": [mpx, mpy], "mime": "image/jpeg",
+            "app_snapshot": app_snap,
+            "capture_ms": int(round((t_cap - t0) * 1000)), "total_ms": int(round((t_end - t0) * 1000)),
+        }
+    except Exception as e:
+        return {"ok": False, "error": "capture_failed: %s" % e}
+
+
+# ---------------------------------------------------------------------------
+# Watchers: frame diff + WinEvent hooks -> three change counters for wait_ui
+# ---------------------------------------------------------------------------
+frame_seq = 0
+ax_seq = 0
+ws_seq = 0
+frame_ready = False
+last_change_kind = "none"
+_seq_lock = threading.Lock()
+
+
+def _bump(kind):
+    global frame_seq, ax_seq, ws_seq, last_change_kind
+    with _seq_lock:
+        if kind == "visual":
+            frame_seq += 1
+        elif kind == "ax":
+            ax_seq += 1
+        else:
+            ws_seq += 1
+        last_change_kind = kind
+
+
+def _snapshot_seqs():
+    with _seq_lock:
+        return (frame_seq, ax_seq, ws_seq)
+
+
+def _grab_thumb():
+    """Tiny 96x54 thumbnail bytes for frame-diff detection (fast StretchBlt)."""
+    tw, th = 96, 54
+    sw, sh = primary_size()
+    hdc = user32.GetDC(None)
+    mem = gdi32.CreateCompatibleDC(hdc)
+    bmp = gdi32.CreateCompatibleBitmap(hdc, tw, th)
+    old = gdi32.SelectObject(mem, bmp)
+    try:
+        gdi32.SetStretchBltMode(mem, 3)  # HALFTONE        gdi32.StretchBlt(mem, 0, 0, tw, th, hdc, 0, 0, sw, sh, SRCCOPY_CAPTURE)
+        class BMIH(ctypes.Structure):
+            _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                        ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
+                        ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
+                        ("biClrImportant", wt.DWORD)]
+        bi = BMIH()
+        bi.biSize = ctypes.sizeof(BMIH)
+        bi.biWidth = tw
+        bi.biHeight = -th
+        bi.biPlanes = 1
+        bi.biBitCount = 32
+        buf = ctypes.create_string_buffer(tw * th * 4)
+        gdi32.SelectObject(mem, old)
+        gdi32.GetDIBits(mem, bmp, 0, th, buf, ctypes.byref(bi), 0)
+        return bytes(buf.raw)
+    finally:
+        try:
+            gdi32.DeleteObject(bmp)
+            gdi32.DeleteDC(mem)
+            user32.ReleaseDC(None, hdc)
+        except Exception:
+            pass
+
+
+def _frame_watcher():
+    global frame_ready
+    prev = None
+    while True:
+        try:
+            cur = _grab_thumb()
+            if prev is None:
+                prev = cur
+                frame_ready = True
+            elif cur != prev:
+                prev = cur
+                _bump("visual")
+            time.sleep(0.033)
+        except Exception:
+            time.sleep(0.1)
+
+
+WINEVENTPROC = ctypes.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG, wt.DWORD, wt.DWORD)
+user32.SetWinEventHook.argtypes = [wt.DWORD, wt.DWORD, wt.HMODULE, WINEVENTPROC, wt.DWORD, wt.DWORD, wt.DWORD]
+user32.SetWinEventHook.restype = wt.HANDLE
+user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+user32.GetMessageW.restype = ctypes.c_int
+user32.TranslateMessage.argtypes = [ctypes.POINTER(wt.MSG)]
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+user32.PeekMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT, wt.UINT]
+
+_win_event_procs = []  # keep references
+_win_hooks = []
+
+
+def _win_event_thread():
+    def cb_ax(hook, event, hwnd, idobj, idchild, tid, t):
+        try:
+            _bump("ax")
+        except Exception:
+            pass
+
+    def cb_ws(hook, event, hwnd, idobj, idchild, tid, t):
+        try:
+            _bump("app")
+        except Exception:
+            pass
+
+    p_ax = WINEVENTPROC(cb_ax)
+    p_ws = WINEVENTPROC(cb_ws)
+    _win_event_procs.extend([p_ax, p_ws])
+    WINEVENT_OUTOFCONTEXT = 0x0000
+    WINEVENT_SKIPOWNPROCESS = 0x0002
+    flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS
+    try:
+        h1 = user32.SetWinEventHook(0x8000, 0x800F, None, p_ax, 0, 0, flags)
+        h2 = user32.SetWinEventHook(0x0003, 0x0017, None, p_ws, 0, 0, flags)
+        _win_hooks.extend([h1, h2])
+    except Exception as e:
+        log_err("SetWinEventHook failed: %s" % e)
+    msg = wt.MSG()
+    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+
+
+def wait_for_change(spec, base):
+    spec = spec or {}
+    try:
+        max_ms = max(30, min(3000, int(spec.get("max_ms", 400))))
+    except Exception:
+        max_ms = 400
+    try:
+        stable_ms = max(0, min(1000, int(spec.get("stable_ms", 70))))
+    except Exception:
+        stable_ms = 70
+    try:
+        nochange_ms = max(20, min(2000, int(spec.get("nochange_ms", 200))))
+    except Exception:
+        nochange_ms = 200
+    nochange_ms = min(nochange_ms, max_ms)
+    t0 = time.time()
+    first_t = None
+    last_t = None
+    first_src = "none"
+    last_src = "none"
+    last_seen = base
+    while True:
+        cur = _snapshot_seqs()
+        now = time.time()
+        changed = (cur != base)
+        if cur != last_seen:
+            src = "visual" if cur[0] != last_seen[0] else ("ax" if cur[1] != last_seen[1] else "app")
+            last_src = src
+            if first_t is None:
+                first_t = now
+                first_src = src
+            last_t = now
+            last_seen = cur
+        elapsed = (now - t0) * 1000.0
+        if first_t is not None:
+            since_last = (now - last_t) * 1000.0
+            if since_last >= stable_ms:
+                return {"ok": True, "status": "confirmed", "source": last_src if last_src != "none" else first_src,
+                        "elapsed_ms": int(round(elapsed)), "changed": True}
+        elif elapsed >= nochange_ms:
+            return {"ok": True, "status": "no_change", "source": "none", "elapsed_ms": int(round(elapsed)), "changed": False}
+        if elapsed >= max_ms:
+            if first_t is not None:
+                return {"ok": True, "status": "animating", "source": last_src, "elapsed_ms": int(round(elapsed)), "changed": True}
+            return {"ok": True, "status": "no_change", "source": "none", "elapsed_ms": int(round(elapsed)), "changed": False}
+        time.sleep(0.012)
+
+
+# ---------------------------------------------------------------------------
+# UI Automation tree (comtypes -> UIAutomationCore)
+# ---------------------------------------------------------------------------
+UI_A = None
+_uia_lock = threading.Lock()
+_ax_store = {}
+_ax_last_tree = []
+CTRL_TYPE_NAMES = {
+    50000: "Button", 50001: "Calendar", 50002: "CheckBox", 50003: "RadioButton", 50004: "TextField",
+    50005: "Link", 50006: "Image", 50007: "ListItem", 50008: "List", 50009: "SplitButton", 50010: "Menu",
+    50011: "MenuItem", 50012: "Custom", 50013: "ComboBox", 50014: "ScrollBar", 50015: "Slider", 50016: "Spinner",
+    50017: "ToolTip", 50018: "TabGroup", 50019: "TabItem", 50020: "StaticText", 50021: "ToolBar", 50022: "Tree",
+    50023: "TreeItem", 50024: "DataGrid", 50025: "Row", 50026: "Group", 50027: "Thumb", 50028: "Document",
+    50029: "Outline", 50030: "Document", 50031: "StatusBar", 50032: "Window", 50033: "Pane", 50034: "Header",
+    50035: "HeaderItem", 50036: "Table", 50037: "Separator", 50038: "SemanticZoom", 50039: "AppBar",
+}
+PROP_VALUE_VALUE = 30045
+PROP_IS_ENABLED = 30010
+PROP_HAS_FOCUS = 30008
+PROP_BOUNDING = 30001
+PATTERN_INVOKE = 10000
+PATTERN_VALUE = 10002
+
+
+def _uia():
+    global UI_A
+    if UI_A is not None:
+        return UI_A
+    with _uia_lock:
+        if UI_A is None:
+            import comtypes.client
+            mod = comtypes.client.GetModule("UIAutomationCore.dll")
+            UI_A = comtypes.client.CreateObject(mod.CUIAutomation, interface=mod.IUIAutomation)
+        return UI_A
+
+
+def _safe(fn, default=None):
+    try:
+        return fn()
+    except Exception:
+        return default
+
+
+def _pattern_of(el, pid):
+    try:
+        pat = _safe(lambda: el.GetCurrentPatternAs(pid, ctypes.c_void_p))
+        return pat
+    except Exception:
+        return None
+
+
+def do_axtree(_obj):
+    global _ax_store
+    old = _ax_store
+    _ax_store = {}
+    try:
+        return _do_axtree_inner()
+    finally:
+        old.clear()
+
+
+def _do_axtree_inner():
+    global _ax_last_tree
+    lines = []
+    front, fhwnd = front_info()
+    app = front.get("name", "")
+    pid_num = front.get("pid", -1)
+    if not fhwnd:
+        return {"ok": True, "app": app, "pid": pid_num, "title": "", "lines": ["（未取到焦点窗口）"]}
+    title = _win_title(fhwnd)
+    sw, sh = primary_size()
+    try:
+        uia = _uia()
+        root = _safe(lambda: uia.ElementFromHandle(fhwnd))
+        if root is None:
+            return {"ok": True, "app": app, "pid": pid_num, "title": title, "lines": ["（未取到焦点窗口）"]}
+        walker = _safe(lambda: uia.ControlViewWalker)
+        t_start = time.time()
+        max_nodes = 75
+        count = [0]
+
+        def walk(el, depth):
+            if el is None or count[0] >= max_nodes or depth > 9:
+                return
+            if time.time() - t_start > 1.1:
+                return
+            try:
+                ct = int(_safe(lambda: el.CurrentControlType, 0) or 0)
+                if ct == 0:
+                    return
+                count[0] += 1
+                ref = "e%d" % count[0]
+                _ax_store[ref] = el
+                role = CTRL_TYPE_NAMES.get(ct, "Custom")
+                name = _safe(lambda: el.CurrentName, "") or ""
+                if not isinstance(name, str):
+                    name = str(name)
+                val = _safe(lambda: el.GetCurrentPropertyValue(PROP_VALUE_VALUE), "")
+                if not isinstance(val, str):
+                    val = ""
+                if len(val) > 28:
+                    val = val[:28] + "…"
+                flags = ""
+                en = _safe(lambda: bool(el.CurrentIsEnabled))
+                if en is False:
+                    flags += " disabled"
+                foc = _safe(lambda: bool(el.CurrentHasKeyboardFocus))
+                if foc:
+                    flags += " focused"
+                acts = []
+                # presence flags (cheap property reads; no pattern objects retained)
+                inv_ok = _safe(lambda: bool(el.GetCurrentPropertyValue(30028)), False)  # IsInvokePatternAvailable
+                val_ok = _safe(lambda: bool(el.GetCurrentPropertyValue(30044)), False)  # IsValuePatternAvailable
+                foc_ok = _safe(lambda: bool(el.CurrentIsKeyboardFocusable), False)
+                if inv_ok:
+                    acts.append("press")
+                if val_ok:
+                    acts.append("set")
+                if foc_ok:
+                    acts.append("focus")
+                fr = _safe(lambda: el.CurrentBoundingRectangle)
+                frame = ""
+                if fr is not None:
+                    try:
+                        fx = int(round(fr.left / sw * 1000))
+                        fy = int(round(fr.top / sh * 1000))
+                        fw = int(round((fr.right - fr.left) / sw * 1000))
+                        fh = int(round((fr.bottom - fr.top) / sh * 1000))
+                        if fw > 0 and fh > 0:
+                            frame = " @%d,%d,%d,%d" % (fx, fy, fw, fh)
+                    except Exception:
+                        pass
+                s = "%s %s" % (ref, role)
+                if name:
+                    s += ' "%s"' % name[:40].replace('"', "'")
+                if ("Text" in role or val) and val:
+                    s += ' val="%s"' % val.replace('"', "'")
+                s += frame + flags
+                if acts:
+                    s += " [%s]" % ",".join(acts[:3])
+                lines.append(s)
+                if depth < 9 and count[0] < max_nodes:
+                    child = _safe(lambda: walker.GetFirstChildElement(el))
+                    while child and count[0] < max_nodes and (time.time() - t_start) < 1.1:
+                        walk(child, depth + 1)
+                        child = _safe(lambda: walker.GetNextSiblingElement(child))
+            except Exception:
+                return
+
+        walk(root, 0)
+        if not lines:
+            lines = ["（未取到焦点窗口）"]
+        _ax_last_tree = list(lines)
+        return {"ok": True, "app": app, "pid": pid_num, "title": title, "lines": lines[:75]}
+    except Exception as e:
+        return {"ok": False, "error": "no_accessibility: %s" % e, "lines": []}
+
+
+def do_axact(obj):
+    ref = str(obj.get("ref") or "").lower()
+    act = str(obj.get("act") or "press").lower()
+    el = _ax_store.get(ref)
+    if el is None:
+        return {"ok": False, "error": "stale_ref"}
+    try:
+        if act == "set":
+            text = str(obj.get("text") or "")
+            try:
+                import comtypes.gen.UIAutomationClient as U
+                pat = el.GetCurrentPatternAs(PATTERN_VALUE, U.IUIAutomationValuePattern)
+                pat.SetValue(text)
+            except Exception:
+                # fallback: focus + select-all + paste
+                _safe(lambda: el.SetFocus())
+                _tap_key(ord("A"), [0x11])
+                time.sleep(0.05)
+                _paste_text(text, restore=True)
+            return {"ok": True, "code": 0}
+        if act == "focus":
+            el.SetFocus()
+            return {"ok": True, "code": 0}
+        # press: prefer InvokePattern, then LegacyIAccessible default action, then click center
+        done = False
+        try:
+            import comtypes.gen.UIAutomationClient as U
+            pat = el.GetCurrentPatternAs(PATTERN_INVOKE, U.IUIAutomationInvokePattern)
+            pat.Invoke()
+            done = True
+        except Exception:
+            done = False
+        if not done:
+            fr = _safe(lambda: el.CurrentBoundingRectangle)
+            if fr is not None and (fr.right - fr.left) > 0:
+                _mouse_click((fr.left + fr.right) / 2.0, (fr.top + fr.bottom) / 2.0, 1, 1)
+                done = True
+        return {"ok": bool(done), "code": 0}
+    except Exception as e:
+        return {"ok": False, "error": "axact_failed: %s" % e}
+
+
+# ---------------------------------------------------------------------------
+# Global double-Esc hook
+# ---------------------------------------------------------------------------
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_SYSKEYDOWN = 0x0104
+VK_ESCAPE = 0x1B
+HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("vkCode", wt.DWORD), ("scanCode", wt.DWORD), ("flags", wt.DWORD), ("time", wt.DWORD),
+                ("dwExtraInfo", ULONG_PTR)]
+
+
+user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wt.HMODULE, wt.DWORD]
+user32.SetWindowsHookExW.restype = wt.HANDLE
+user32.CallNextHookEx.argtypes = [wt.HANDLE, ctypes.c_int, wt.WPARAM, wt.LPARAM]
+user32.CallNextHookEx.restype = LRESULT
+user32.UnhookWindowsHookEx.argtypes = [wt.HANDLE]
+_kb_hook_proc = None
+_kb_last_esc = [0.0]
+
+
+def _kb_thread():
+    global _kb_hook_proc
+
+    def proc(ncode, wparam, lparam):
+        try:
+            if ncode >= 0 and wparam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                kb = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                if kb.vkCode == VK_ESCAPE:
+                    t = time.time()
+                    if t - _kb_last_esc[0] <= 0.30:
+                        _kb_last_esc[0] = 0.0
+                        emit_event({"event": "double_esc", "ts": t})
+                    else:
+                        _kb_last_esc[0] = t
+        except Exception:
+            pass
+        return user32.CallNextHookEx(None, ncode, wparam, lparam)
+
+    _kb_hook_proc = HOOKPROC(proc)
+    h = user32.SetWindowsHookExW(WH_KEYBOARD_LL, _kb_hook_proc, kernel32.GetModuleHandleW(None), 0)
+    if not h:
+        emit_event({"event": "esc_tap_unavailable"})
+        return
+    msg = wt.MSG()
+    while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+        user32.TranslateMessage(ctypes.byref(msg))
+        user32.DispatchMessageW(ctypes.byref(msg))
+
+
+# ---------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------
+_action_lock = threading.RLock()
+
+
+def _with_wait(obj, base, res):
+    if not isinstance(res, dict) or not res.get("ok", False):
+        # still attach wait for failed? protocol: actions attach wait on success
+        return res
+    w = obj.get("wait")
+    if w is None:
+        return res
+    spec = w if isinstance(w, dict) else {}
+    res["wait"] = wait_for_change(spec, base)
+    return res
+
+
+def do_info(obj):
+    front, fhwnd = front_info()
+    sw, sh = primary_size()
+    cur = wt.POINT()
+    user32.GetCursorPos(ctypes.byref(cur))
+    win = None
+    if fhwnd:
+        x, y, w, h = _win_rect(fhwnd)
+        pid = wt.DWORD(0)
+        user32.GetWindowThreadProcessId(fhwnd, ctypes.byref(pid))
+        bundle, _p, name = proc_bundle(pid.value)
+        win = {"x": x, "y": y, "w": w, "h": h, "pid": int(pid.value), "owner": name,
+               "title": _win_title(fhwnd), "number": int(fhwnd), "alpha": 1, "front": True}
+    return {
+        "ok": True, "front": front,
+        "screens": [{"x": 0, "y": 0, "w": sw, "h": sh}],
+        "cursor": {"x": int(cur.x), "y": int(cur.y)},
+        "window": win, "trusted": True, "screen_recording": True,
+    }
+
+
+def do_sysinfo(_obj):
+    front, _fh = front_info()
+    sw, sh = primary_size()
+    wins = _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"], limit=80)
+    onscreen = [w for w in wins if not w["minimized"]]
+    windows = []
+    for w in onscreen[:14]:
+        r = _norm_rect(w["x"], w["y"], w["w"], w["h"], sw, sh)
+        windows.append({
+            "id": w["id"], "app": w["app"], "title": (w["title"] or "")[:60],
+            "x": r["x"], "y": r["y"], "w": r["w"], "h": r["h"], "focused": w["pid"] == front["pid"],
+        })
+    running = []
+    for r in _running_from_windows(wins, front["pid"], limit=20):
+        item = dict(r)
+        item["dock"] = True
+        item["menubar"] = False
+        running.append(item)
+    inst = [{"name": a["name"], "bundle": a.get("alias", a.get("bundle", ""))} for a in installed_apps()]
+    return {"ok": True, "front": front, "installed": inst, "running": running, "windows": windows}
+
+
+def do_open_finder(obj):
+    p = str(obj.get("path") or "").strip().strip('"')
+    if not p:
+        return {"ok": False, "error": "path_empty"}
+    if p == "~":
+        p = os.path.expanduser("~")
+    elif p.startswith("~/"):
+        p = os.path.join(os.path.expanduser("~"), p[2:])
+    p = os.path.expandvars(p)
+    if "/" in p and "\\" not in p:
+        p = p.replace("/", "\\")
+    if not os.path.exists(p):
+        return {"ok": False, "error": "not_found", "path": p}
+    is_dir = os.path.isdir(p)
+    try:
+        if is_dir:
+            subprocess.Popen(["explorer.exe", os.path.normpath(p)], close_fds=True)
+        else:
+            subprocess.Popen('explorer.exe /select,"%s"' % os.path.normpath(p), close_fds=True)
+        return {"ok": True, "path": p, "is_dir": is_dir}
+    except Exception as e:
+        return {"ok": False, "error": "open_failed: %s" % e, "path": p}
+
+
+def do_open_app(obj):
+    name = str(obj.get("name") or "").strip().strip('"')
+    t0 = time.time()
+    if not name:
+        return {"ok": False, "error": "app_not_found"}
+    with _action_lock:
+        run = _match_running_app(name)
+        if run:
+            ws = sorted(run["windows"], key=lambda w: (w["minimized"], w["id"]))
+            main_w = ws[0]
+            activated = force_foreground(main_w["id"], run["pid"])
+            restored = 0
+            for w in ws:
+                if w["minimized"]:
+                    user32.ShowWindow(w["id"], 9)
+                    restored += 1
+            if restored:
+                time.sleep(0.1)
+                activated = force_foreground(main_w["id"], run["pid"]) or activated
+            return {"ok": True, "pid": run["pid"], "name": run["name"], "bundle": run["bundle"],
+                    "was_running": True, "activated": bool(activated),
+                    "new_window": False, "restored_window": restored,
+                    "elapsed_ms": int(round((time.time() - t0) * 1000)),
+                    "window": {"id": main_w["id"], "title": main_w["title"]}}
+        # not running: resolve from installed apps
+        qs = _query_variants(name)
+        target = ""
+        disp = ""
+        for a in installed_apps():
+            al = a["name"].lower()
+            for q in qs:
+                if q and (q == al or q == a.get("alias", "").lower() or q in al or al in q):
+                    target = a.get("target") or a.get("path") or ""
+                    disp = a["name"]
+                    break
+            if target:
+                break
+        if not target:
+            for q in qs:
+                exe = q if q.lower().endswith(".exe") else (q + ".exe")
+                if q in ("explorer", "notepad", "calc", "cmd", "mspaint", "taskmgr", "control", "msedge", "wt", "snippingtool", "notepad++"):
+                    target = exe
+                    disp = q
+                    break
+        if not target:
+            # PATH lookup of "<name>.exe"
+            for q in qs:
+                exe = q if q.lower().endswith(".exe") else q + ".exe"
+                found = None
+                for d in os.environ.get("PATH", "").split(os.pathsep):
+                    cand = os.path.join(d, exe)
+                    if os.path.isfile(cand):
+                        found = cand
+                        break
+                if found:
+                    target = found
+                    disp = os.path.splitext(os.path.basename(found))[0]
+                    break
+        if not target:
+            return {"ok": False, "error": "app_not_found", "name": name}
+        launched = _launch_target(target)
+        if not launched:
+            return {"ok": False, "error": "launch_failed", "name": name}
+        w = _wait_for_new_window(name if not disp else disp, None, timeout=4.5)
+        if w is None:
+            # try matching the display name too
+            w = _wait_for_new_window(disp, None, timeout=1.0)
+        activated = False
+        if w:
+            activated = force_foreground(w["id"], w["pid"])
+            time.sleep(0.05)
+        return {"ok": True, "pid": w["pid"] if w else -1, "name": (w["app"] if w else (disp or name)),
+                "bundle": w["bundle"] if w else "", "was_running": False, "activated": bool(activated),
+                "new_window": bool(w), "restored_window": 0,
+                "elapsed_ms": int(round((time.time() - t0) * 1000)),
+                "window": {"id": w["id"], "title": w["title"]} if w else {}}
+
+
+def do_dock(obj):
+    action = str(obj.get("action") or "list").lower()
+    name = str(obj.get("name") or "").strip().strip('"')
+    if action == "list":
+        front, _h = front_info()
+        wins = _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"], limit=80)
+        apps = []
+        seen = set()
+        for w in wins:
+            if w["pid"] in seen:
+                continue
+            seen.add(w["pid"])
+            apps.append({"pid": w["pid"], "name": w["app"], "bundle": w["bundle"], "active": w["pid"] == front["pid"], "hidden": False})
+        return {"ok": True, "apps": apps[:20]}
+    if not name:
+        return {"ok": False, "error": "app_not_running"}
+    if action in ("activate", "open", "run"):
+        run = _match_running_app(name)
+        if not run:
+            return {"ok": False, "error": "app_not_running"}
+        w = sorted(run["windows"], key=lambda w: (w["minimized"], w["id"]))[0]
+        act = force_foreground(w["id"], run["pid"])
+        return {"ok": True, "name": run["name"], "activated": bool(act), "pid": run["pid"]}
+    if action == "quit":
+        run = _match_running_app(name)
+        if not run:
+            return {"ok": False, "error": "app_not_running"}
+        forced = False
+        for w in run["windows"]:
+            user32.PostMessageW(w["id"], 0x0010, 0, 0)  # WM_CLOSE
+        deadline = time.time() + 1.0
+        while time.time() < deadline:
+            alive = [w for w in _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"], limit=80) if w["pid"] == run["pid"]]
+            if not alive:
+                break
+            time.sleep(0.1)
+        else:
+            try:
+                subprocess.run(["taskkill", "/PID", str(run["pid"]), "/F"], capture_output=True, timeout=3,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                forced = True
+            except Exception:
+                pass
+        return {"ok": True, "name": run["name"], "terminated": True, "forced": forced}
+    return {"ok": False, "error": "unknown_action"}
+
+
+def _find_window_target(entries, obj):
+    wid = obj.get("wid")
+    if isinstance(wid, (int, float)) and int(wid) > 0:
+        for w in entries:
+            if w["id"] == int(wid):
+                return w
+        return None
+    app = str(obj.get("app") or "").strip()
+    if not app:
+        return None
+    q = app.lower().strip('"“”')
+    for w in entries:
+        if q and (q in w["app"].lower() or q in w["bundle"].lower() or (w["title"] or "").lower().find(q) >= 0):
+            return w
+    return None
+
+
+def _work_area():
+    r = wt.RECT()
+    if user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):
+        return (r.left, r.top, r.right - r.left, r.bottom - r.top)
+    sw, sh = primary_size()
+    return (0, 0, sw, sh)
+
+
+def _tile_rect(wa, layout):
+    x, y, w, h = wa
+    hw, hh = w // 2, h // 2
+    layout = (layout or "full").lower()
+    table = {
+        "left": (x, y, hw, h), "l": (x, y, hw, h), "左": (x, y, hw, h),
+        "right": (x + hw, y, w - hw, h), "r": (x + hw, y, w - hw, h), "右": (x + hw, y, w - hw, h),
+        "top": (x, y, w, hh), "t": (x, y, w, hh), "上": (x, y, w, hh),
+        "bottom": (x, y + hh, w, h - hh), "b": (x, y + hh, w, h - hh), "下": (x, y + hh, w, h - hh),
+        "full": (x, y, w, h), "全屏": (x, y, w, h), "铺满": (x, y, w, h),
+        "tl": (x, y, hw, hh), "top-left": (x, y, hw, hh), "左上": (x, y, hw, hh),
+        "tr": (x + hw, y, w - hw, hh), "top-right": (x + hw, y, w - hw, hh), "右上": (x + hw, y, w - hw, hh),
+        "bl": (x, y + hh, hw, h - hh), "bottom-left": (x, y + hh, hw, h - hh), "左下": (x, y + hh, hw, h - hh),
+        "br": (x + hw, y + hh, w - hw, h - hh), "bottom-right": (x + hw, y + hh, w - hw, h - hh), "右下": (x + hw, y + hh, w - hw, h - hh),
+    }
+    return table.get(layout, (x, y, w, h))
+
+
+def _set_window_rect(hwnd, x, y, w, h, move=True, size=True):
+    SWP_NOZORDER = 0x0004
+    SWP_NOACTIVATE = 0x0010
+    flags = SWP_NOZORDER | SWP_NOACTIVATE
+    if not move:
+        flags |= 0x0002  # SWP_NOMOVE
+    if not size:
+        flags |= 0x0001  # SWP_NOSIZE
+    return bool(user32.SetWindowPos(hwnd, None, int(round(x)), int(round(y)), int(round(w)), int(round(h)), flags))
+
+
+def _actual_norm(hwnd):
+    x, y, w, h = _win_rect(hwnd)
+    return _norm_rect(x, y, w, h)
+
+
+def do_win(obj):
+    action = str(obj.get("action") or "list").lower()
+    sw, sh = primary_size()
+    entries = _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"], limit=80)
+    if action == "list":
+        out = []
+        for w in entries:
+            if w["minimized"]:
+                continue
+            r = _norm_rect(w["x"], w["y"], w["w"], w["h"], sw, sh)
+            out.append({"id": w["id"], "app": w["app"], "title": (w["title"] or "")[:50],
+                        "x": r["x"], "y": r["y"], "w": r["w"], "h": r["h"]})
+        return {"ok": True, "windows": out[:30]}
+    if action == "restore":
+        t = _find_window_target(entries, obj)
+        pids = set()
+        if t:
+            pids.add(t["pid"])
+        elif obj.get("app"):
+            run = _match_running_app(str(obj.get("app")), entries)
+            if run:
+                pids.add(run["pid"])
+        if not pids:
+            return {"ok": False, "error": "window_or_app_not_found"}
+        n = 0
+        for w in entries:
+            if w["pid"] in pids and w["minimized"]:
+                user32.ShowWindow(w["id"], 9)  # SW_RESTORE
+                n += 1
+        time.sleep(0.12)
+        return {"ok": True, "restored": n}
+    t = _find_window_target(entries, obj)
+    if not t:
+        return {"ok": False, "error": "window_not_found", "hint": "先 win list 查看窗口 id"}
+    wid = t["id"]
+    try:
+        if action in ("focus", "activate"):
+            if user32.IsIconic(wid):
+                user32.ShowWindow(wid, 9)
+            active = force_foreground(wid, t["pid"])
+            return {"ok": True, "wid": wid, "active": bool(active)}
+        if action == "minimize":
+            user32.ShowWindow(wid, 6)  # SW_MINIMIZE
+            time.sleep(0.1)
+            return {"ok": True, "wid": wid}
+        if action == "close":
+            ok = bool(user32.PostMessageW(wid, 0x0010, 0, 0))
+            time.sleep(0.15)
+            return {"ok": bool(ok), "wid": wid, "method": "close_button"}
+        if action in ("fill", "maximize", "tile"):
+            if user32.IsIconic(wid):
+                user32.ShowWindow(wid, 9)
+            if user32.IsZoomed(wid):
+                user32.ShowWindow(wid, 9)  # restore from maximized so SetWindowPos takes effect
+                time.sleep(0.08)
+            wa = _work_area()
+            layout = str(obj.get("layout") or ("full" if action != "tile" else "full")).lower()
+            rx, ry, rw, rh = _tile_rect(wa, layout) if action == "tile" else wa
+            ok = _set_window_rect(wid, rx, ry, rw, rh)
+            time.sleep(0.14)
+            res = {"ok": ok, "wid": wid, "actual": _actual_norm(wid)}
+            if action == "tile":
+                res["layout"] = layout
+            return res
+        if action == "move":
+            nx = max(0.0, min(1000.0, float(obj.get("x", 0))))
+            ny = max(0.0, min(1000.0, float(obj.get("y", 0))))
+            ok = _set_window_rect(wid, nx / 1000.0 * sw, ny / 1000.0 * sh, 0, 0, move=True, size=False)
+            time.sleep(0.1)
+            return {"ok": ok, "wid": wid, "actual": _actual_norm(wid)}
+        if action == "resize":
+            nw = max(50.0, min(1000.0, float(obj.get("w", 50))))
+            nh = max(50.0, min(1000.0, float(obj.get("h", 50))))
+            ok = _set_window_rect(wid, 0, 0, nw / 1000.0 * sw, nh / 1000.0 * sh, move=False, size=True)
+            time.sleep(0.1)
+            return {"ok": ok, "wid": wid, "actual": _actual_norm(wid)}
+        return {"ok": False, "error": "unknown_action"}
+    except Exception as e:
+        return {"ok": False, "error": "win_failed: %s" % e}
+
+
+def do_spotlight(obj):
+    query = str(obj.get("query") or "").strip().strip('"“”')
+    t0 = time.time()
+    with _action_lock:
+        # Win+S opens Windows Search
+        _tap_key(ord("S"), [0x5B])
+        time.sleep(0.4)
+        if query:
+            _send_unicode_text(query)
+            time.sleep(0.15)
+    return {"ok": True, "query": query, "enter": False, "input": "sendinput", "backspace": 0,
+            "prev_value": "", "after_clear": False, "focused": True, "visible": True,
+            "elapsed_ms": int(round((time.time() - t0) * 1000))}
+
+
+def do_control_center(obj):
+    action = str(obj.get("action") or "open").lower()
+    t0 = time.time()
+    with _action_lock:
+        # Win+A toggles Action Center (Win10) / Quick Settings (Win11)
+        _tap_key(ord("A"), [0x5B])
+        time.sleep(0.3)
+    opened = False if action == "close" else True
+    return {"ok": True, "opened": opened, "elapsed_ms": int(round((time.time() - t0) * 1000))}
+
+
+def do_type(obj, base):
+    text = str(obj.get("text") or "")
+    if not text:
+        return {"ok": False, "error": "empty"}
+    with _action_lock:
+        ok = _paste_text(text, restore=True)
+    if not ok:
+        return {"ok": False, "error": "clipboard_failed"}
+    return {"ok": True, "chars": len(text), "method": "paste", "trusted": True}
+
+
+def do_key(obj):
+    spec = str(obj.get("key") or "enter").strip().lower()
+    mods, vk = _parse_key_spec(spec)
+    if vk is None:
+        return {"ok": False, "error": "unknown_key", "key": spec}
+    with _action_lock:
+        _tap_key(vk, mods)
+    return {"ok": True, "key": spec, "trusted": True}
+
+
+def do_click(obj):
+    x = float(obj.get("x", 0))
+    y = float(obj.get("y", 0))
+    button = int(obj.get("button", 1) or 1)
+    clicks = int(obj.get("clicks", 1) or 1)
+    with _action_lock:
+        _mouse_click(x, y, button, clicks)
+    return {"ok": True, "trusted": True, "clicks": max(1, min(3, clicks))}
+
+
+def do_drag(obj):
+    with _action_lock:
+        _mouse_drag(float(obj.get("x1", 0)), float(obj.get("y1", 0)), float(obj.get("x2", 0)), float(obj.get("y2", 0)),
+                    int(obj.get("steps", 5) or 5), int(obj.get("ms", 40) or 40))
+    return {"ok": True, "trusted": True}
+
+
+def do_scroll(obj):
+    with _action_lock:
+        _mouse_scroll(float(obj.get("x", 0)), float(obj.get("y", 0)), str(obj.get("dir") or "down"),
+                      int(obj.get("count", 3) or 3), float(obj.get("px_per_notch", 45) or 45))
+    return {"ok": True, "trusted": True}
+
+
+# ---------------------------------------------------------------------------
+# Dispatch
+# ---------------------------------------------------------------------------
+def _needs_wait(cmd, obj):
+    if cmd in ("click", "drag", "scroll", "key", "type", "axact"):
+        return obj.get("wait") is not None
+    return False
+
+
+def handle_line(line):
+    try:
+        obj = json.loads(line)
+    except Exception:
+        return
+    rid = obj.get("id")
+    cmd = str(obj.get("cmd") or "")
+    if cmd == "quit":
+        emit_response(rid, {"ok": True})
+        try:
+            sys.stdout.flush()
+        except Exception:
+            pass
+        os._exit(0)
+
+    def run():
+        try:
+            base = _snapshot_seqs()
+            if cmd == "info":
+                res = do_info(obj)
+            elif cmd == "capture":
+                res = do_capture(obj)
+            elif cmd == "quickstate":
+                res = quick_app_state()
+                res["ok"] = True
+            elif cmd == "sysinfo":
+                res = do_sysinfo(obj)
+            elif cmd == "status":
+                res = {"ok": True, "frame_seq": frame_seq, "ax_seq": ax_seq, "ws_seq": ws_seq, "frame_ready": frame_ready}
+            elif cmd == "wait_ui":
+                res = wait_for_change(obj.get("wait"), base)
+            elif cmd == "axtree":
+                res = do_axtree(obj)
+            elif cmd == "axact":
+                with _action_lock:
+                    res = do_axact(obj)
+                res = _with_wait(obj, base, res)
+            elif cmd == "type":
+                res = do_type(obj, base)
+                res = _with_wait(obj, base, res)
+            elif cmd == "key":
+                res = do_key(obj)
+                res = _with_wait(obj, base, res)
+            elif cmd == "click":
+                res = do_click(obj)
+                res = _with_wait(obj, base, res)
+            elif cmd == "drag":
+                res = do_drag(obj)
+                res = _with_wait(obj, base, res)
+            elif cmd == "scroll":
+                res = do_scroll(obj)
+                res = _with_wait(obj, base, res)
+            elif cmd == "open_app":
+                res = do_open_app(obj)
+            elif cmd == "open_finder":
+                res = do_open_finder(obj)
+            elif cmd == "dock":
+                res = do_dock(obj)
+            elif cmd == "win":
+                with _action_lock:
+                    res = do_win(obj)
+            elif cmd == "spotlight":
+                res = do_spotlight(obj)
+            elif cmd == "control_center":
+                res = do_control_center(obj)
+            elif cmd in ("perms", "request_perms"):
+                res = {"ok": True, "ax": True, "screen": True, "listen": True}
+            elif cmd == "trusted":
+                res = {"ok": True, "trusted": True, "screen_recording": True}
+            elif cmd == "activate":
+                pid = int(obj.get("pid") or -1)
+                wins = [w for w in _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"]) if w["pid"] == pid]
+                act = False
+                for w in wins:
+                    act = force_foreground(w["id"], pid) or act
+                res = {"ok": True, "active": bool(act)}
+            else:
+                res = {"ok": False, "error": "unknown_cmd"}
+            emit_response(rid, res)
+        except Exception as e:
+            try:
+                emit_response(rid, {"ok": False, "error": "helper_error: %s" % e})
+            except Exception:
+                pass
+
+    if cmd == "quit":
+        return
+    threading.Thread(target=run, daemon=True).start()
+
+
+def main():
+    threading.Thread(target=_frame_watcher, daemon=True).start()
+    threading.Thread(target=_win_event_thread, daemon=True).start()
+    threading.Thread(target=_kb_thread, daemon=True).start()
+    stdin = sys.stdin.buffer
+    while True:
+        try:
+            raw = stdin.readline()
+            if not raw:
+                break
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line:
+                handle_line(line)
+        except KeyboardInterrupt:
+            break
+        except Exception as e:
+            log_err("read loop error: %s" % e)
+            time.sleep(0.05)
+
+
+if __name__ == "__main__":
+    main()
