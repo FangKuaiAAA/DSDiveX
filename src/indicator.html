@@ -20,7 +20,7 @@
   }
   * { box-sizing: border-box; }
 
-  /* 分离式指示器：圆形 logo + 状态/语音合体卡 + 用户气泡 + 输出气泡 + 提示 + 反馈，各自独立悬浮 */
+  /* 分离式指示器（极简）：圆形 logo + 用户消息气泡 + 仅 2 个核心模块（状态/语音卡 + 步骤/结果明细） */
   #card {
     width: 180px; min-height: 180px; height: auto;
     padding: 6px 5px 10px;
@@ -38,7 +38,7 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .12);
   }
 
-  /* ① 顶部圆形 logo（圆形小 logo 保持原样） */
+  /* 顶部圆形 logo（圆形小 logo 保持原样） */
   .badge { display: flex; justify-content: center; align-items: center; padding: 0; flex: none; }
   .icon-circle {
     width: 64px; height: 64px; border-radius: 50%; overflow: hidden;
@@ -47,7 +47,22 @@
   }
   .icon-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-  /* ② 状态 + 语音 合体卡 */
+  /* 用户说的话：独立蓝色气泡（不透明度 95%），完整显示不截断 */
+  #userBlock {
+    display: none; width: 100%; max-width: 170px; border-radius: 14px; padding: 6px 10px;
+    background: linear-gradient(180deg, rgba(24, 58, 108, .95), rgba(16, 42, 82, .95));
+    border: 1px solid rgba(96, 160, 255, .42);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .1);
+  }
+  #userBlock.on { display: block; animation: rise .22s var(--ease-out) both; }
+  #userLabel { color: #9cc8ff; font-size: 9px; font-weight: 700; letter-spacing: .05em; margin-bottom: 1px; }
+  #userText {
+    color: #eef6ff; font-size: 11px; font-weight: 600; line-height: 1.45;
+    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
+    max-height: none; overflow: visible;
+  }
+
+  /* 核心项 ①：状态 + 语音 合体卡 */
   .sv-card {
     width: 100%; max-width: 170px; flex: none;
     padding: 7px 12px 7px; border-radius: 18px;
@@ -83,54 +98,25 @@
   @keyframes bar { from { height: 3px; } to { height: 11px; } }
   #voiceText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* ③ 用户说的话：独立蓝色气泡（不透明度约 90%+），完整显示不截断 */
-  #userBlock {
-    display: none; width: 100%; max-width: 170px; border-radius: 14px; padding: 6px 10px;
-    background: linear-gradient(180deg, rgba(24, 58, 108, .95), rgba(16, 42, 82, .95));
-    border: 1px solid rgba(96, 160, 255, .42);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .1);
-  }
-  #userBlock.on { display: block; animation: rise .22s var(--ease-out) both; }
-  #userLabel { color: #9cc8ff; font-size: 9px; font-weight: 700; letter-spacing: .05em; margin-bottom: 1px; }
-  #userText {
-    color: #eef6ff; font-size: 11px; font-weight: 600; line-height: 1.45;
-    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
-    max-height: none; overflow: visible;
-  }
-
-  /* ④ 模型最终输出：独立绿色气泡 */
-  #say {
-    display: none; max-width: 170px; border-radius: 13px; padding: 6px 10px;
-    background: linear-gradient(180deg, rgba(20, 68, 42, .95), rgba(14, 50, 32, .95));
-    border: 1px solid rgba(80, 210, 120, .42);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .08);
-    color: #aaf0bb; font-size: 10.5px; font-weight: 600; line-height: 1.45;
-    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
-  }
-  #say.on { display: block; animation: rise .22s var(--ease-out) both; }
-
-  /* ⑤ 提示气泡 */
-  #msg {
-    max-width: 170px; border-radius: 14px; padding: 5px 10px; text-align: center;
+  /* 核心项 ②：步骤 / 结果明细（运行中显示当前步骤，完成后变绿显示最终输出） */
+  #detail {
+    display: none; max-width: 170px; border-radius: 14px; padding: 5px 10px; text-align: center;
     color: var(--text-2); font-size: 10px; overflow: hidden; word-break: break-word; line-height: 1.45;
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
   }
-
-  /* ⑥ 瞬时反馈小胶囊 */
-  #flash {
-    display: none; align-items: center; height: 22px; padding: 0 10px; border-radius: 999px;
-    color: #5ee08a; font-size: 10px; font-weight: 650; letter-spacing: .01em;
-    white-space: nowrap; overflow: hidden; flex: none;
+  #detail.final {
+    background: linear-gradient(180deg, rgba(20, 68, 42, .95), rgba(14, 50, 32, .95));
+    border-color: rgba(80, 210, 120, .42);
+    color: #aaf0bb; font-size: 10.5px; font-weight: 600;
   }
-  #flash:not(:empty) { display: inline-flex; animation: rise .18s var(--ease-out) both; }
 
   @keyframes rise { from { opacity: 0; transform: translateY(5px) scale(.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
     .sv-voice.speaking #bars i, .sv-voice.transcribing #bars i { animation: none; opacity: 1; height: 7px; }
-    #userBlock.on, #say.on, #flash:not(:empty) { animation: none; }
+    #userBlock.on { animation: none; }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-    .module, #userBlock, #say { background: #14161d; }
+    .module, #userBlock, #detail.final { background: #14161d; }
   }
 </style>
 </head>
@@ -141,23 +127,20 @@
       <img src="../assets/icons/icon-circle.png" alt="DSDiveX">
     </div>
   </div>
+  <div id="userBlock"><div id="userLabel">我说</div><div id="userText"></div></div>
   <div class="module sv-card">
     <div class="sv-row">
       <span class="dot" id="dot"></span><span id="state">待机</span><span id="step">0/0</span>
     </div>
     <div class="sv-voice" id="voice"><span id="bars"><i></i><i></i><i></i><i></i></span><span id="voiceText">语音启动中…</span></div>
   </div>
-  <div id="userBlock"><div id="userLabel">我说</div><div id="userText"></div></div>
-  <div id="say"></div>
-  <div class="module" id="msg">说一句话开始，或双击 Esc 停止</div>
-  <div class="module" id="flash"></div>
+  <div class="module" id="detail">说一句话开始，或双击 Esc 停止</div>
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
   const card = $('card');
   const LABEL = { idle: '待机', resetting: '重置中', planning: '规划中', running: '运行中', done: '待机', stopped: '已停止', error: '出错' };
   const ACTIVE = ['resetting', 'planning', 'running'];
-  let flashTimer = null;
   let lastSizeH = 0;
   let resizeQueued = false;
   let lastStatus = null;
@@ -186,18 +169,23 @@
     });
   }
 
-  function flash(text, color) {
-    $('flash').textContent = text;
-    $('flash').style.color = color || '#5ee08a';
-    if (flashTimer) clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => { $('flash').textContent = ''; }, 2200);
-  }
   function showUserText(text) {
     const t = String(text == null ? '' : text).trim();
     if (!t) return;
     $('userText').textContent = t;
     $('userBlock').classList.add('on');
     syncSize();
+  }
+  // 核心项 ②：有最终输出时优先显示最终输出（绿色）；否则显示当前步骤提示
+  function renderDetail() {
+    const s = lastStatus || {};
+    const st = s.state || 'idle';
+    const finalNow = s.finalMessage && !ACTIVE.includes(st);
+    const el = $('detail');
+    const heading = finalNow ? String(s.finalMessage) : String(s.message || '');
+    el.textContent = heading;
+    el.classList.toggle('final', !!finalNow);
+    el.style.display = heading ? '' : 'none';
   }
   function applyStatus(s) {
     if (!s) return;
@@ -206,16 +194,7 @@
     $('dot').className = 'dot ' + (st === 'done' ? 'idle' : st);
     renderStateLabel();
     $('step').textContent = (s.step || 0) + '/' + (s.maxSteps || 0);
-    const finalNow = s.finalMessage && !ACTIVE.includes(st);
-    $('say').textContent = finalNow ? s.finalMessage : '';
-    $('say').classList.toggle('on', !!finalNow);
-    // 最终输出已在 #say 完整显示；若 status.message 与 finalMessage 相同则不在 #msg 重复显示
-    const msgDup = finalNow && s.message === s.finalMessage;
-    $('msg').textContent = msgDup ? '' : (s.message || '');
-    $('msg').style.display = (msgDup || !s.message) ? 'none' : '';
-    if (st === 'done') flash('完成', '#5ee08a');
-    if (st === 'error') flash('出错了', '#ff7a70');
-    if (st === 'stopped') flash('已停止', '#98989f');
+    renderDetail();
     syncSize();
   }
   function applyVoice(v) {
@@ -233,9 +212,6 @@
     const stText = textMap[v.state] || v.message || '';
     $('voiceText').textContent = stText;
     $('voiceText').title = stText;
-    if (v.state === 'speaking') flash('聆听中…', '#6cb6ff');
-    if (v.state === 'transcribing') flash('识别中…', '#ffb340');
-    if (v.state === 'error') flash(v.message || '语音错误', '#ff7a70');
     syncSize();
   }
   window.dsapi.onStatus(applyStatus);
