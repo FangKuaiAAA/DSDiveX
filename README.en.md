@@ -19,15 +19,24 @@
 ---
 ## Optimized for DeepSeek: vastly better operation quality, speed so fast it happens in a snap.
 ---
-This is a GUI computer-use AI agent: rapid, thinking-disabled LLM rounds plus before/after comparison screenshots instead of video input, with default window control trees, a default app list, up to 5 tools per round, and streaming line-by-line immediate execution (the same tool may repeat; no waiting for the full response) to achieve extreme speed.
-Action intervals as short as 0.889s.
+*This is a GUI voice-driven computer-use AI agent:\
+ using fast, thinking-disabled LLM rounds, before/after comparison screenshots and default state info to push speed to the limit.\
+ Shortest interval 0.889s*
 
-Once launched, just speak — the AI automatically detects your voice, segments sentences and interprets instructions, then operates your computer for you. --No voice button, no send button, just talk--
-For example: "Open my GitHub and find my most recent repository" ----- DSDiveX launches the browser, fills in the URL, clicks text or buttons, and completes the task in seconds.
+For example: "Open my GitHub and find my latest repository" ----- DSDiveX launches the browser, enters the URL, clicks text or buttons, and finishes the task in seconds.
 
- Voice hotword mechanism -- system actions / developer terms / common proper nouns (e.g. GitHub) ---- fast and accurate recognition.
+### Advantages
+ * Fast
+ * `maybe_done` and `may_wait` reminders — completely eliminate two common flaws of similar agents:
+   * 1. still clicking around after the task is already done
+   * 2. clicking the same spot over and over while animation or content is loading
 
-An open-source alternative to SKYDIVE
+* Computer-use instructions optimized for DeepSeek
+* Voice hotword mechanism — system actions / developer / common proper nouns — fast and accurate recognition
+* Unusually good-looking, smooth UI
+
+ ---
+
 ### GIF demos below -- not sped up
  Regular test ---- finding a GitHub repository
 
@@ -97,6 +106,24 @@ Each round sends **one single message** to the model, always in the same order: 
 - **Two small markers (not actions, don't use up the 5 slots)**: `maybe_done` means "this step may have finished the job" and makes the next round double-check; `may_wait` means "the next step may need a wait" and warns the model for at most the next two rounds — but whether to wait is still decided by what is really on screen.
 - **Why the fixed sheet comes first**: it never changes, so putting it first lets the server cache and reuse it, saving time and money. Screenshots change every round; if they came first the cache would be wasted every time (it used to hit 0%, now about 41%).
 - **No planning step by default**: previously a task started with an extra ~0.4s step where the model wrote a plan; now it starts working right away. You can still turn the plan back on in Settings.
+
+## 🏷️ Markers: `maybe_done` and `may_wait` reminders
+## Completely eliminates two common flaws of similar agents: still operating after the task is done, and clicking the same spot over and over while animation or content is loading
+
+After its actions, the model can write a marker on its own line — its only job is to leave a reminder for later rounds. (See the flowchart at the top of §4.)
+
+### `maybe_done`: tells the next round "this might be finished".
+  When the model thinks "this step may have completed the whole task", it writes `maybe_done` on its own line after the action.
+
+  The next round carries the hint: "the previous step thought it might be done — check the screen carefully: if it really is done, output `done`; otherwise keep going". The reminder lasts one round only; gone unless written again.
+
+### `may_wait`: tells the next few rounds "this may need a wait".
+  When the model expects the next step may need waiting for loading or animation, it writes `may_wait` on its own line.
+
+  Typical cases: just launched or opened an app, just visited a site / typed a URL / clicked a link / searched / refreshed, just opened a file or window, just clicked a button or tab that loads content, just logged in or submitted a form, just exported / saved / uploaded / synced, just opened Spotlight or a command palette, just switched account or workspace — or anything where the screen is expected to change by itself.
+  Once recorded, the next **at most two rounds** carry the hint:
+
+  "the previous step thought the next step may need a wait — but the actual screen still rules: if it has loaded, carry on normally; if it is still loading, leave this round empty". If the model starts doing any real action in those two rounds, the reminder stops immediately; if it keeps waiting, it ends by itself after two rounds.
 
 
 ### 🎙️ Voice: local recognition + hotwords — say it, and it's an instruction
@@ -185,6 +212,8 @@ The model **does not receive a video stream**. Each round sends only "current sc
 
 ## 4. One Agent Loop (Core)
 
+![How DSDiveX works: one round and the maybe_done / may_wait markers](assets/flowchart-en.png)
+
 ### 4.1 Planning (skipped by default, optional)
 
 **No planning call by default** (`planEnabled=false`): the first execution round goes straight into the loop with static rules + screenshot + dynamic text, saving one screenshot-bearing request (166 samples in logs: median 0.41s, mean 0.45s, max 2.63s) and one duplicate first-round capture.
@@ -203,7 +232,7 @@ When enabled (Settings "首次规划调用" or `planEnabled=true`): `plan()` cap
 8. **To wait, send a blank line**: when the model replies with only a blank line, the program pauses briefly (0.1s) and goes to the next round — that round counts as no action and is not used as the "screen before the last action".
 9. Record this round's markers (`maybe_done` / `may_wait`, see §4.3), append the step to history, update the window, and decide whether to stop.
 
-### 4.3 Two Optional Markers: `maybe_done` and `may_wait`
+### 4.3 Two Markers: `maybe_done` and `may_wait`
 
 Besides action lines, the model may add a small marker on its own line after its actions. It is not an action, does not use up the 5-action budget, and the program never "runs" it — its only job is to leave a short reminder for later rounds, so the model takes fewer wrong turns.
 
