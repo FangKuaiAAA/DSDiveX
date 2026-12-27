@@ -22,7 +22,7 @@
 
   /* 极简分离式：圆形 logo + 一条横向长状态栏（状态球/真实波形 + 合并状态 + 步数）+ 用户/模型合并消息气泡 */
   #card {
-    width: 180px; min-height: 180px; height: auto;
+    width: 270px; min-height: 180px; height: auto;
     padding: 6px 2px 10px;
     display: flex; flex-direction: column; align-items: center; gap: 7px; flex-wrap: nowrap;
     background: transparent; border: none; box-shadow: none;
@@ -47,9 +47,9 @@
   }
   .icon-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-  /* 横向状态栏：尽量长、不要高（宽 176，高 38） */
+  /* 横向状态栏：尽量长、不要高（宽 264 = 原 176 的 1.5 倍，高 38） */
   .bar {
-    width: 100%; max-width: 176px; height: 38px; flex: none;
+    width: 100%; max-width: 264px; height: 38px; flex: none;
     padding: 0 12px; border-radius: 14px;
     display: flex; align-items: center; gap: 8px;
   }
@@ -74,7 +74,7 @@
 
   /* 用户输入 / 模型返回 合并气泡（去掉“我说”标签；模型返回时文字替换掉用户输入并变绿） */
   #bubble {
-    display: none; width: 100%; max-width: 176px; border-radius: 14px; padding: 7px 11px;
+    display: none; width: 100%; max-width: 264px; border-radius: 14px; padding: 7px 11px;
     background: linear-gradient(180deg, rgba(24, 58, 108, .95), rgba(16, 42, 82, .95));
     border: 1px solid rgba(96, 160, 255, .42);
     box-shadow: 0 1px 2px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .1);
@@ -132,7 +132,7 @@
   let lastUserText = '';
   let bubble = { mode: '', text: '' };
 
-  // 内容变高/变矮时同步窗口高度（保持 180 宽；最小 180 正方形，最高 700）
+  // 内容变高/变矮时同步窗口高度（保持 270 宽；最小高 180，最高 700）
   function syncSize() {
     if (resizeQueued) return;
     resizeQueued = true;

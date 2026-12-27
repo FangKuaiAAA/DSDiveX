@@ -13,7 +13,7 @@ const { VoiceService } = require('./lib/voice');
 const { buildHotwords, HOTWORD_LIMIT } = require('./lib/hotwords');
 const { Agent, DEFAULT_TASK_PROMPT } = require('./lib/agent');
 
-const IND = 180;
+const IND = 270;
 
 const DEFAULT_CFG = {
   apiKey: '',
@@ -463,7 +463,7 @@ async function stopService() {
 function setupIpc() {
   ipcMain.handle('cfg:get', () => publicCfg());
   ipcMain.handle('cfg:save', (_e, patch) => saveCfg(patch));
-  // 顶部指示窗按内容自适应高度（宽度固定 180，顶部位置不变；最小 180 正方形，最高 700）
+  // 顶部指示窗按内容自适应高度（宽度固定 270，顶部位置不变；最小高 180，最高 700）
   ipcMain.on('indicator:resize', (_e, h) => {
     if (!indicatorWin || indicatorWin.isDestroyed()) return;
     const n = Math.round(Number(h));
