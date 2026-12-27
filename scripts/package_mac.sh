@@ -8,7 +8,7 @@ BUILD="$ROOT/build"
 DIST="$ROOT/dist"
 APP="$DIST/DSDiveX.app"
 NAME="DSDiveX"
-VERSION="0.3.0"
+VERSION="0.3.1"
 ELECTRON_APP="$ROOT/node_modules/electron/dist/Electron.app"
 PBS=/usr/libexec/PlistBuddy
 
