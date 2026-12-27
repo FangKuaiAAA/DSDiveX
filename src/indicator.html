@@ -23,7 +23,7 @@
   /* 极简分离式：圆形 logo + 一条横向长状态栏（状态球/真实波形 + 合并状态 + 步数）+ 用户/模型合并消息气泡 */
   #card {
     width: 270px; min-height: 180px; height: auto;
-    padding: 6px 2px 15px;
+    padding: 6px 2px 22px;
     display: flex; flex-direction: column; align-items: center; gap: 7px; flex-wrap: nowrap;
     background: transparent; border: none; box-shadow: none;
     color: var(--text);
@@ -92,12 +92,12 @@
     animation: rainbow-spin 32s linear infinite;
   }
   #bubble.on:not(.model) > .glow { display: block; }
-  /* 圆角与气泡同心：半径 = 气泡 14px + 外扩距离；光边整体位于气泡边框（占 0~-1px）之外，不与其重合 */
-  .glow.g1 { inset: -1.2px; border-radius: 15.2px; padding: 1.2px; opacity: .28; filter: saturate(1.05); }
-  .glow.g2 { inset: -2.8px; border-radius: 16.8px; padding: 1.8px; opacity: .20; filter: blur(2px); }
-  .glow.g3 { inset: -4.6px; border-radius: 18.6px; padding: 2.6px; opacity: .13; filter: blur(4px); }
-  .glow.g4 { inset: -6.8px; border-radius: 20.8px; padding: 3.2px; opacity: .08; filter: blur(6px); }
-  .glow.g5 { inset: -9.2px; border-radius: 23.2px; padding: 3.6px; opacity: .04; filter: blur(8px); }
+  /* 圆角与气泡同心：半径 = 气泡 14px + 外扩距离；5 层整体向外移一层，最里层（贴框处，约 -1.2px）留空 */
+  .glow.g1 { inset: -2.8px; border-radius: 16.8px; padding: 1.8px; opacity: .28; filter: saturate(1.05); }
+  .glow.g2 { inset: -4.6px; border-radius: 18.6px; padding: 2.2px; opacity: .20; filter: blur(2px); }
+  .glow.g3 { inset: -6.8px; border-radius: 20.8px; padding: 2.6px; opacity: .13; filter: blur(4px); }
+  .glow.g4 { inset: -9.2px; border-radius: 23.2px; padding: 3.0px; opacity: .08; filter: blur(6px); }
+  .glow.g5 { inset: -11.6px; border-radius: 25.6px; padding: 3.4px; opacity: .04; filter: blur(8px); }
   #bubble.model {
     background: linear-gradient(180deg, rgba(20, 68, 42, .95), rgba(14, 50, 32, .95));
     border-color: rgba(80, 210, 120, .42);
