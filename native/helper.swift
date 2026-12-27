@@ -1182,6 +1182,7 @@ func doOpenApp(_ obj: [String: Any]) -> [String: Any] {
     guard let info = resolveApp(q) else { return ["ok": false, "error": "app_not_found", "name": q] }
     let t0 = nowSec()
     var pid = info.pid
+    let wasRunning = pid > 0 // 已在运行 → 本次只是切到前台（open 合并了打开与切换）
     if pid <= 0 {
         let args: [String]
         if let u = info.url, !u.path.isEmpty { args = ["-a", u.path] }
@@ -1210,7 +1211,7 @@ func doOpenApp(_ obj: [String: Any]) -> [String: Any] {
     }
     let win = wins.first
     return ["ok": true, "pid": Int(pid), "name": a.localizedName ?? info.name, "bundle": a.bundleIdentifier ?? info.bundle,
-            "activated": activated, "elapsed_ms": Int(((nowSec() - t0) * 1000).rounded()),
+            "was_running": wasRunning, "activated": activated, "elapsed_ms": Int(((nowSec() - t0) * 1000).rounded()),
             "window": win.map { ["id": $0["id"]!, "title": String(((($0["title"] as? String) ?? "")).prefix(40))] } ?? [:]]
 }
 

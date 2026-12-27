@@ -275,14 +275,13 @@
   /* 底部保存栏（内容区固定底部） */
   .savebar {
     flex: none;
-    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    display: flex; align-items: center; justify-content: flex-end; gap: 14px;
     padding: 10px 26px;
     background: rgba(12, 14, 20, .66);
     -webkit-backdrop-filter: blur(24px) saturate(180%);
     backdrop-filter: blur(24px) saturate(180%);
     border-top: 1px solid var(--stroke);
   }
-  .save-hint { font-size: 12px; color: var(--text-3); }
 
   @media (hover: hover) and (pointer: fine) {
     .nav-item:hover { background: rgba(255, 255, 255, .06); color: var(--text); }
@@ -555,7 +554,6 @@
     </div>
 
     <footer class="savebar">
-      <span class="save-hint" id="saveHint">修改后点右侧保存；设置会立即写入本机</span>
       <button id="saveBtn" class="btn primary" type="button">保存设置</button>
     </footer>
   </div>
@@ -830,11 +828,9 @@
     const btn = $('saveBtn');
     btn.textContent = '已保存';
     btn.classList.add('saved');
-    $('saveHint').textContent = '设置已保存';
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       btn.textContent = '保存设置'; btn.classList.remove('saved');
-      $('saveHint').textContent = '修改后点右侧保存；设置会立即写入本机';
     }, 1500);
   };
   $('openScreenPerm').onclick = () => window.dsapi.openPermission('screen');

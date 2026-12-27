@@ -2,7 +2,7 @@
 
 > 生成方式：node 直接调用 lib/agent.js 的 execRules() 与 Agent.prototype.buildExecText()，与运行时逐字一致。
 > 请求结构：单条 user 消息 = [静态文本, 图片1(当前截图), (可选)图片2(上次真正操作前的截图), 动态文本]；thinking:{type:'disabled'}、stream:true、max_tokens:192。
-> 静态文本每轮完全相同（约 8799 字符，前缀缓存命中）；动态文本每轮变化。用户名/主文件夹由运行时环境数据动态提供，静态提示词不含具体用户名。规划调用默认跳过（planEnabled=false）。
+> 静态文本每轮完全相同（约 8848 字符，前缀缓存命中）；动态文本每轮变化。用户名/主文件夹由运行时环境数据动态提供，静态提示词不含具体用户名。规划调用默认跳过（planEnabled=false）。
 
 ## A. 静态文本（execRules，逐轮不变）
 
@@ -32,7 +32,7 @@ key enter|return|esc|tab|space|delete|up|down|left|right|cmd+a|cmd+c|cmd+v|cmd+w
 hotkey <修饰键>+<字母>=快捷键：修饰键 1–2 个（cmd / ctrl / alt(option) / shift）+ 1 个字母（写最后，如 hotkey cmd+shift+s）；优先使用快捷键；（重点）hotkey cmd+l 聚焦浏览器地址栏、hotkey cmd+t 打开新标签页、hotkey cmd+n 打开新窗口或新文档；
 finder <路径>=在访达中打开指定路径（目录→直接弹出该目录的访达窗口；文件→在访达中定位并选中该文件）；支持 ~ 和绝对路径，如 finder ~/Desktop、finder ~/Documents、finder ~/Pictures、finder ~/Downloads、finder ~/Desktop/报告.docx；
 press eN=按控件树 ref 点按；set eN "文字"=设置控件值；focus eN=聚焦控件；type "文字"=模拟键盘输入(粘贴文本)；
-open <App名>=打开并把 App 切到前台；dock list=列出 Dock/菜单栏 App；dock activate <App>=切到该 App；dock quit <App>=退出该 App；
+open <App名>=打开 App 或切到 App（同一工具：未运行就启动并切到前台，已运行/已打开就直接切到前台并恢复窗口；用户说“打开 X”“切到 X”“切换到 X”“回到 X”都用 open X）；dock list=列出 Dock/菜单栏 App；dock quit <App>=退出该 App；
 win list=列出屏幕窗口(含 wid 与归一化位置)；win focus <wid|App>=聚焦窗口；win move <wid> X Y=把窗口左上角移到 X,Y；win resize <wid> W H=调整窗口宽高(W,H 用 0–1000)；win minimize <wid|App>=最小化；win restore <App>=恢复；
 【窗口工具：关闭/最小化/铺满屏幕/排列】要做这些事时优先用工具，不要去点按钮或翻菜单：
   · win close <wid|App> = 关闭该窗口；
@@ -88,7 +88,7 @@ may_wait=可选标记行（单独一行，不算工具、不占 1–5 行工具�
 2. 第2步 key enter → 已按键 enter
 【环境与默认数据】
 用户主文件夹：/Users/<提供的用户文件夹名称>（用户名 <提供的用户文件夹名称>；输出准确路径用 /Users/<提供的用户文件夹名称>/... 或 ~/...）
-已安装App列表(116个，名称以、分隔，用 open <App名> 打开)：
+已安装App列表(116个，名称以、分隔，用 open <App名> 打开/切换)：
 访达、Finder、Safari浏览器、备忘录…
 运行中App（仅Dock/菜单栏）：
 访达[com.apple.finder] pid=501 前台
