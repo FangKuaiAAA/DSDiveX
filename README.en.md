@@ -177,7 +177,7 @@ Order inside `app.whenReady()`:
    - Start the Swift helper (`NativeHelper.start()`, stdio JSON-lines protocol) and subscribe to async events (`double_esc`);
    - Create the `Agent` and wire `status / log / step / plan / annotate / hud / interjection` events;
    - Build and show the **rainbow glow border** (intro animation + startup chime, visuals/audio unchanged);
-   - Create the **top indicator** (270px wide, click-through, auto-height; the circular logo at its top is unchanged);
+   - Create the **top indicator** (310px wide, click-through, auto-height; the circular logo at its top is unchanged);
    - **Permission onboarding**: first launch requests all permissions (screen recording / accessibility / input monitoring / microphone); show the guide if any is missing (non-blocking);
    - **Start voice**: request the microphone first; pass the remaining duration of the glow startup chime as `--mute-ms` to the worker, **so the chime cannot self-trigger VAD**; in local mode installed apps are **re-scanned** to assemble the hotword context passed via `--hotwords`.
 4. Press **停止服务 (Stop Service)** (`svc:stop`): stop the voice worker (release the microphone), stop any running Agent task, clear the annotation overlay, close and destroy the rainbow glow (stops the chime; the intro replays on the next start) and the top indicator; **only the settings window remains**. The tray menu also offers start/stop and open main window.
@@ -254,7 +254,7 @@ Written to `~/Library/Application Support/dsdivex-mac/runs/run-<timestamp>.json`
 | `key enter\|esc\|tab\|space\|delete\|up\|down\|left\|right\|cmd+a\|cmd+c\|cmd+v\|cmd+w\|cmd+s…` | Key press |
 | `type "text"` | Keyboard input (paste text) |
 | `press eN` / `set eN "text"` / `focus eN` | AX tree operations (refs come from the tree) |
-| `open <App>` | **Open or switch to an app** (not running → launch and bring to front; running → activate and restore windows; `dock activate <App>` still parses to `open`) |
+| `open <App>` | **Open or switch to an app** (not running → launch and bring to front; running → activate and restore windows; **if it is running with no windows at all, a new window is created automatically** via Cmd+N fallback; `dock activate <App>` still parses to `open`) |
 | `dock list` / `dock quit <App>` | List Dock / menu-bar apps / quit an app |
 | `win list` / `win focus` / `win move <wid> X Y` / `win resize <wid> W H` | Window query and adjustment |
 | `win close <wid\|App>` | Close window (AX close button first, `cmd+w` fallback) |
@@ -334,7 +334,7 @@ Worker emits `final` → `VoiceService.onFinal` → `agent.submitUserInput()`:
 
 ## 9. UI Layer
 
-- **Top indicator window** (`src/indicator.html`, shown only after pressing Start Service): 270px wide (status bar 264px = 1.5× the original 176px, message bubble stays 176px), fully click-through via `setIgnoreMouseEvents(true)`, `alwaysOnTop('screen-saver')`, visible across Spaces; shows status, step count, voice state and recognized text, auto-height (180–700).
+- **Top indicator window** (`src/indicator.html`, shown only after pressing Start Service): 310px wide (status bar 264px = 1.5× the original 176px, message bubble stays 176px; extra width hosts the 5-layer rainbow glow around the status card — fades in only while operating, out otherwise; the message bubble no longer carries a glow), fully click-through via `setIgnoreMouseEvents(true)`, `alwaysOnTop('screen-saver')`, visible across Spaces; shows status, step count, voice state and recognized text, auto-height (180–700).
 - **Rainbow glow border** (`src/rainbow-glow.html`): fullscreen transparent, click-through, doesn't steal focus; display events debounced 250ms and keyed by "display set + bounds signature" — unchanged signature means no rebuild (avoids flicker); rebuilds preserve state without replaying the entry animation.
 - **Annotation/HUD overlay** (`src/annotation.html`): fullscreen transparent and click-through, excluded from screenshots by the helper.
 - **Settings page** (`src/settings.html`): model and endpoint, ASR and hotwords (with preview), task instructions, run parameters, advanced (screenshot delay), request usage, permissions, logs, about. **No start/stop button** — runs are triggered by voice, stopped by double-pressing Esc.

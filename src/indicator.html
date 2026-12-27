@@ -22,8 +22,8 @@
 
   /* 极简分离式：圆形 logo + 一条横向长状态栏（状态球/真实波形 + 合并状态 + 步数）+ 用户/模型合并消息气泡 */
   #card {
-    width: 270px; min-height: 180px; height: auto;
-    padding: 6px 2px 22px;
+    width: 310px; min-height: 180px; height: auto;
+    padding: 6px 2px 12px;
     display: flex; flex-direction: column; align-items: center; gap: 7px; flex-wrap: nowrap;
     background: transparent; border: none; box-shadow: none;
     color: var(--text);
@@ -49,10 +49,12 @@
 
   /* 横向状态栏：尽量长、不要高（宽 264 = 原 176 的 1.5 倍，高 38） */
   .bar {
+    position: relative;
     width: 100%; max-width: 264px; height: 38px; flex: none;
     padding: 0 12px; border-radius: 999px;
     display: flex; align-items: center; gap: 8px;
   }
+  .bar > *:not(.sglow) { position: relative; z-index: 1; }
   /* 状态球：未输入时是圆点；输入中（录音/转写）换成真实语音波形 */
   .viz { width: 20px; height: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; flex: none;
@@ -83,21 +85,26 @@
     box-shadow: 0 1px 2px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .1);
   }
   #bubble.on { display: block; animation: rise .22s var(--ease-out) both; }
-  /* 用户消息彩虹光边：四周完整一圈，由内向外三层（越外越淡越散）；极其缓慢流动换色；模型消息覆盖后不显示 */
-  .glow {
-    display: none; position: absolute; pointer-events: none; z-index: 0;
+  /* 状态信息卡片彩虹光边（从用户消息气泡迁移过来，同配置）：整圈 5 层同心渐淡、越外越散、极慢流动换色；
+     仅在操作时（运行中/规划/重置）显示，带淡入淡出；5 层整体外移一层，最里层贴框处留空 */
+  .sglow {
+    position: absolute; border-radius: 999px; pointer-events: none; z-index: 0;
     background: conic-gradient(from var(--ang), #ff453a, #ff9f0a, #ffd60a, #30d158, #64d2ff, #0a84ff, #bf5af2, #ff453a);
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor; mask-composite: exclude;
+    opacity: 0; transition: opacity .55s ease;
     animation: rainbow-spin 32s linear infinite;
   }
-  #bubble.on:not(.model) > .glow { display: block; }
-  /* 圆角与气泡同心：半径 = 气泡 14px + 外扩距离；5 层整体向外移一层，最里层（贴框处，约 -1.2px）留空 */
-  .glow.g1 { inset: -2.8px; border-radius: 16.8px; padding: 1.8px; opacity: .28; filter: saturate(1.05); }
-  .glow.g2 { inset: -4.6px; border-radius: 18.6px; padding: 2.2px; opacity: .20; filter: blur(2px); }
-  .glow.g3 { inset: -6.8px; border-radius: 20.8px; padding: 2.6px; opacity: .13; filter: blur(4px); }
-  .glow.g4 { inset: -9.2px; border-radius: 23.2px; padding: 3.0px; opacity: .08; filter: blur(6px); }
-  .glow.g5 { inset: -11.6px; border-radius: 25.6px; padding: 3.4px; opacity: .04; filter: blur(8px); }
+  .sglow.s1 { inset: -2.8px; padding: 1.8px; filter: saturate(1.05); }
+  .sglow.s2 { inset: -4.6px; padding: 2.2px; filter: blur(2px); }
+  .sglow.s3 { inset: -6.8px; padding: 2.6px; filter: blur(4px); }
+  .sglow.s4 { inset: -9.2px; padding: 3.0px; filter: blur(6px); }
+  .sglow.s5 { inset: -11.6px; padding: 3.4px; filter: blur(8px); }
+  .bar.active .sglow.s1 { opacity: .28; }
+  .bar.active .sglow.s2 { opacity: .20; }
+  .bar.active .sglow.s3 { opacity: .13; }
+  .bar.active .sglow.s4 { opacity: .08; }
+  .bar.active .sglow.s5 { opacity: .04; }
   #bubble.model {
     background: linear-gradient(180deg, rgba(20, 68, 42, .95), rgba(14, 50, 32, .95));
     border-color: rgba(80, 210, 120, .42);
@@ -114,12 +121,12 @@
   @keyframes rise { from { opacity: 0; transform: translateY(5px) scale(.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
     #bubble.on { animation: none; }
-    .glow { animation: none; }
+    .sglow { animation: none; transition: none; }
     .wave i { transition: none; }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
     .module, #bubble, #bubble.model { background: #14161d; }
-    #bubble.on:not(.model) > .glow { display: none; }
+    .sglow { display: none; }
   }
 </style>
 </head>
@@ -130,7 +137,8 @@
       <img src="../assets/icons/icon-circle.png" alt="DSDiveX">
     </div>
   </div>
-  <div class="module bar">
+  <div class="module bar" id="bar">
+    <span class="sglow s1"></span><span class="sglow s2"></span><span class="sglow s3"></span><span class="sglow s4"></span><span class="sglow s5"></span>
     <span class="viz" id="viz">
       <span class="dot" id="dot"></span>
       <span class="wave" id="wave"><i></i><i></i><i></i><i></i><i></i></span>
@@ -138,7 +146,7 @@
     <span id="state">正在监听</span>
     <span id="step" hidden>0/50</span>
   </div>
-  <div id="bubble"><span class="glow g1"></span><span class="glow g2"></span><span class="glow g3"></span><span class="glow g4"></span><span class="glow g5"></span><div id="bubbleText"></div></div>
+  <div id="bubble"><div id="bubbleText"></div></div>
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -196,6 +204,7 @@
     else if (vs === 'listening' || vs === 'speaking' || vs === 'transcribing') label = '正在监听';
     else label = '待机';
     $('state').textContent = label;
+    $('bar').classList.toggle('active', ACTIVE.includes(st));
 
     const step = Number((lastStatus && lastStatus.step) || 0);
     const max = Number((lastStatus && lastStatus.maxSteps) || 0);

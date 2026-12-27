@@ -1209,9 +1209,43 @@ func doOpenApp(_ obj: [String: Any]) -> [String: Any] {
         if !wins.isEmpty && activated { break }
         usleep(50000)
     }
+    // App 已在运行但没有任何窗口（或仅有被最小化/隐藏的窗口）：先尝试恢复已有窗口，确实没窗口就新建一个
+    var newWindow = false
+    var restoredWindow = false
+    if wins.isEmpty && activated && nowSec() - t0 < 6.0 {
+        let axWins = axWindowsFor(pid)
+        if !axWins.isEmpty {
+            for w in axWins {
+                if (axAttr(w, kAXMinimizedAttribute as String) as? NSNumber)?.boolValue == true {
+                    _ = AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                }
+            }
+            _ = AXUIElementPerformAction(axWins[0], kAXRaiseAction as CFString)
+            restoredWindow = true
+            let t1 = nowSec()
+            while nowSec() - t1 < 1.2 {
+                wins = cgWinEntries().filter { ($0["pid"] as? Int) == Int(pid) }
+                if !wins.isEmpty { break }
+                usleep(50000)
+            }
+        }
+        if wins.isEmpty {
+            // 无窗口可用：发送 Cmd+N 让当前 App 新建窗口（Finder/Safari/备忘录/文本编辑等通用）
+            usleep(120000)
+            postKey(45, .maskCommand)
+            newWindow = true
+            let t1 = nowSec()
+            while nowSec() - t1 < 2.5 {
+                wins = cgWinEntries().filter { ($0["pid"] as? Int) == Int(pid) }
+                if !wins.isEmpty { break }
+                usleep(50000)
+            }
+        }
+    }
     let win = wins.first
     return ["ok": true, "pid": Int(pid), "name": a.localizedName ?? info.name, "bundle": a.bundleIdentifier ?? info.bundle,
-            "was_running": wasRunning, "activated": activated, "elapsed_ms": Int(((nowSec() - t0) * 1000).rounded()),
+            "was_running": wasRunning, "activated": activated, "new_window": newWindow, "restored_window": restoredWindow,
+            "elapsed_ms": Int(((nowSec() - t0) * 1000).rounded()),
             "window": win.map { ["id": $0["id"]!, "title": String(((($0["title"] as? String) ?? "")).prefix(40))] } ?? [:]]
 }
 

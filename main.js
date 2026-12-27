@@ -13,7 +13,7 @@ const { VoiceService } = require('./lib/voice');
 const { buildHotwords, HOTWORD_LIMIT } = require('./lib/hotwords');
 const { Agent, DEFAULT_TASK_PROMPT } = require('./lib/agent');
 
-const IND = 270;
+const IND = 310;
 
 const DEFAULT_CFG = {
   apiKey: '',
@@ -294,12 +294,13 @@ function updateTrayMenu() {
 
 function createTray() {
   try {
+    // 菜单栏图标：四向箭头模板图（Template 自动适配深浅色菜单栏）
     let img = nativeImage.createEmpty();
-    for (const p of [path.join(__dirname, 'build', 'DSDiveX.icns'), path.join(__dirname, 'build', 'icon.icns')]) {
-      try { if (fs.existsSync(p)) { const i = nativeImage.createFromPath(p); if (!i.isEmpty()) { img = i.resize({ width: 18, height: 18 }); break; } } } catch (_) {}
+    for (const p of [path.join(__dirname, 'assets', 'icons', 'tray-arrowTemplate.png'), path.join(__dirname, 'assets', 'icons', 'tray-arrowTemplate@2x.png')]) {
+      try { if (fs.existsSync(p)) { const i = nativeImage.createFromPath(p); if (!i.isEmpty()) { img = i; break; } } } catch (_) {}
     }
+    if (!img.isEmpty()) { try { img.setTemplateImage(true); } catch (_) {} }
     tray = new Tray(img);
-    if (img.isEmpty()) tray.setTitle('D');
     tray.on('click', () => openSettingsWindow());
     updateTrayMenu();
   } catch (e) { console.error('tray create failed', e); }

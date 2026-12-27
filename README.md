@@ -177,7 +177,7 @@ SKYDIVE开源替代
    - 拉起 Swift helper（`NativeHelper.start()`，stdio JSON 行协议），订阅异步事件（`double_esc`）；
    - 创建 `Agent` 并接线 `status / log / step / plan / annotate / hud / interjection` 事件；
    - **彩虹光边**建窗并显示（播放入场动画 + 提示音，动画与音效不变）；
-   - 建**顶部指示窗**（270px 宽、点击穿透、可按内容自适应高度，顶部圆形小 logo 不变）；
+   - 建**顶部指示窗**（310px 宽、点击穿透、可按内容自适应高度，顶部圆形小 logo 不变）；
    - **权限引导**：首次启动请求全部权限（屏幕录制 / 辅助功能 / 输入监控 / 麦克风），任一缺失时打开引导窗（不阻塞启动）；
    - **启动语音**：先请求麦克风；把光边启动音的剩余时长作为 `--mute-ms` 传给 worker，**避免启动音被 VAD 自我触发**；本地模式会**重新扫描本机已安装 App** 组装热词上下文随 `--hotwords` 下发。
 4. 点击 **「停止服务」**（`svc:stop`）：停止语音 worker（释放麦克风）、终止 Agent 当前任务、清空标注浮层、关闭并销毁彩虹光边（停止提示音，下次启动重播入场动画）与顶部指示窗；**只保留设置窗口**。托盘菜单也提供启动/停止与打开主窗口。
@@ -254,7 +254,7 @@ SKYDIVE开源替代
 | `key enter\|esc\|tab\|space\|delete\|up\|down\|left\|right\|cmd+a\|cmd+c\|cmd+v\|cmd+w\|cmd+s…` | 按键 |
 | `type "文字"` | 键盘输入（粘贴文本） |
 | `press eN` / `set eN "文字"` / `focus eN` | AX 控件树操作（ref 来自控件树） |
-| `open <App名>` | **打开或切到 App**（未运行→启动并到前台；已运行→切到前台并恢复窗口；`dock activate <App>` 仍兼容解析为 `open`） |
+| `open <App名>` | **打开或切到 App**（未运行→启动并到前台；已运行→切到前台并恢复窗口；**已运行但没有任何窗口时自动新建一个窗口**（Cmd+N 兜底）；`dock activate <App>` 仍兼容解析为 `open`） |
 | `dock list` / `dock quit <App>` | 列出 Dock / 菜单栏 App / 退出 App |
 | `win list` / `win focus` / `win move <wid> X Y` / `win resize <wid> W H` | 窗口查询与调整 |
 | `win close <wid\|App>` | 关闭窗口（优先 AX 关闭按钮，兜底 `cmd+w`） |
@@ -334,7 +334,7 @@ worker 发 `final` → `VoiceService.onFinal` → `agent.submitUserInput()`：
 
 ## 9. UI 层
 
-- **顶部指示窗**（`src/indicator.html`，仅在「启动服务」后显示）：270px 宽（仅状态栏 264px = 原 176px 的 1.5 倍，消息气泡宽度保持 176px 不变）、`setIgnoreMouseEvents(true)` 完全点击穿透、`alwaysOnTop('screen-saver')`、跨空间可见；显示状态、步数、语音状态与识别文本，可按内容自适应高度（180–700）。
+- **顶部指示窗**（`src/indicator.html`，仅在「启动服务」后显示）：310px 宽（状态栏 264px = 原 176px 的 1.5 倍，消息气泡宽 176px 不变；窗口加宽用于容纳状态卡片四周的 5 层彩虹光边——仅操作时淡入、否则淡出；消息气泡不再显示光边）、`setIgnoreMouseEvents(true)` 完全点击穿透、`alwaysOnTop('screen-saver')`、跨空间可见；显示状态、步数、语音状态与识别文本，可按内容自适应高度（180–700）。
 - **彩虹光边**（`src/rainbow-glow.html`）：全屏透明、点击穿透、不抢焦点；屏幕事件防抖 250ms 且按「屏幕集合+bounds 签名」判断，签名不变不重建（避免闪烁）；重建时保留状态不重播入场动画。
 - **标注/HUD 浮层**（`src/annotation.html`）：全屏透明点击穿透，被 helper 排除在截图之外。
 - **设置页**（`src/settings.html`）：模型与端点、ASR 与热词（含预览）、任务指令、运行参数、高级（截图延迟）、请求调用情况、权限、日志、关于。**没有「开始/终止」按钮**——运行由语音触发，停止靠双击 Esc。
