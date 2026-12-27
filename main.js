@@ -657,6 +657,8 @@ app.whenReady().then(async () => {
     setTimeout(async () => {
       if (process.env.DSD_AUTOSTART === 'mock') saveCfg({ mock: true });
       await startService();
+      // 自动化验证用：只启动服务（显示光边/指示窗、加载语音模型），不自动调用 agent.run()
+      if (process.env.DSD_START_ONLY) return;
       if (process.env.DSD_TEST_INTERJECT) {
         setTimeout(() => { if (agent) agent.addInterjection('测试插话：先检查一下封签再确认'); }, 700);
       }

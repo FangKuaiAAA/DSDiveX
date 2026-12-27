@@ -194,3 +194,25 @@ npm start
 6. **中文输入法**：`type` 走剪贴板粘贴，不受 IME 组词影响；但会短暂占用剪贴板（0.9s 后恢复）。
 7. **Vulkan 兼容性**：AMD/Intel 核显默认关闭 coopmat/integer-dot 扩展（可用 `DSD_VK_SAFE=1` 强制）；如果驱动过旧导致初始化失败，可在 `native/llama-vulkan/` 换 CPU 版 llama.cpp（同协议），或在设置里切云端 ASR。
 8. **模型包命名**：Windows 包 `DSDiveX-models-v0.1.0-windows-x64.zip`（与 mac 模型包同版本号约定），内容为 `models/qwen3-asr/*.gguf` + `models/silero_vad.onnx`，与 mac 包不通用。
+
+### 10.5 运行时覆盖层不可见修复（2026-12-28 追加）
+
+**现象**：点「启动服务」后彩虹光边、顶部指示窗等运行时状态在 Windows 上不显示；同时 Agent 报「错误」。
+
+**Agent「错误」**：`lib/agent.js:1019` 在 `!cfg.mock && !cfg.apiKey` 时直接 `setStatus({ state:'error', message:'缺少 API Key…' })`；当时设置页尚未填 Key。用户在设置页填好 Key（`userData\config.json` 的 `apiKey` 非空）后该错误不再出现，与覆盖层问题无关。
+
+**根因 1：覆盖层窗口盖满整块显示器 → 同进程其它窗口再也置不了顶。** 用 `build/win_probe.py` 探测发现运行中的 `DSDiveX 彩虹光边` / `DSDiveX 运行指示` 窗口 `VIS` 且 `aff=0x11`，但扩展样式里**没有 `WS_EX_TOPMOST`**，`win.isAlwaysOnTop()` 也为 `false`，指示窗掉进普通窗口层级被设置窗口等挡住。
+逐项二分（`build/test_size.js` / `test_size2.js`）：
+- 置顶窗口边界 = 显示器完整 bounds（1920×1080，含任务栏区域）或超出（`x=-2,w=1924`）时，**此后本进程新建/再显示的窗口 `setAlwaysOnTop(true)` 全部失效**（即使新建 `alwaysOnTop:true` 的窗口也拿不到 TOPMOST，再调 `setAlwaysOnTop(true)` 也无效）；该全屏置顶窗口自身暂时还保持置顶，隐藏后新窗口又能置顶。
+- 边界为 workArea（1920×1040）或任意缩 1px（1919×1079）的窗口无此问题。
+- 实际启动顺序 `glow.show()`（当时为 1920×1080 全屏置顶，后又在 did-finish-load 等路径反复 `applyOverlay`/`setBounds`）→ `createIndicatorWindow()`（在之后创建）→ 指示窗永远置顶失败；标注层同理。
+
+**修复 1**：`lib/platform.js` 新增 `overlayBounds(display)`——Windows 上把覆盖层边界宽高各缩 1px（`1920×1080 → 1919×1079`，视觉无差别），macOS 原样返回；`lib/glowWindow.js`（构造与 `_showWindows()` 的 `setBounds`）和 `lib/annotationWindow.js` 接入。
+
+**根因 2（顺带发现）：隐藏创建的窗口永远设不上抓屏排除。** `show:false` 创建、之后才 `showInactive()` 的窗口，`setContentProtection(true)`（`WDA_EXCLUDEFROMCAPTURE`）不生效且**之后也补不上**（`GetWindowDisplayAffinity` 恒为 `0x0`，显示后再调 `setContentProtection` 一样），光边/标注层会被 helper 截图拍到；以 `show:true` 创建即显示的窗口调用后正常为 `0x11`。
+**修复 2**：Windows 上光边/标注窗口改为创建即显示（`show: platform.isWin`；页面 `.rainbow-edges` 默认 `opacity:0`，且 `create()` 与 `show()` 紧邻调用，无可见差异），`platform.applyOverlay()` 里 `setContentProtection` 只在 `win.isVisible()` 时调用，并在 `showInactive()` 之后再调一次 `applyOverlay`（`glowWindow` 的 `_showWindows` / `did-finish-load` 与 `annotationWindow._ensure`）。macOS 仍为隐藏创建，行为不变。
+
+**验证**：开发态 `DSD_AUTOSTART=1 DSD_START_ONLY=1 DSD_NO_VOICE=1 electron .`（`DSD_START_ONLY` 为新增的 dev/automation 钩子：只 `startService()` 不跑 `agent.run()`），`build/win_probe.py` 连续 10 秒逐个采样均为：
+`DSDiveX 彩虹光边 VIS cloaked=0 aff=0x11 rect=(0,0,1919x1079) ex=TOPMOST|LAYERED|TRANSPARENT|NOACTIVATE`；
+`DSDiveX 运行指示 VIS cloaked=0 aff=0x11 rect=(805,8,310x180) ex=TOPMOST|LAYERED|TRANSPARENT|NOACTIVATE`。
+标注层单独实测：`top=true vis=true aff=0x11`。重新执行 `scripts\package_win.ps1` 后，`dist\DSDiveX-win-x64\DSDiveX.exe`（`env -u ELECTRON_RUN_AS_NODE DSD_AUTOSTART=1 DSD_START_ONLY=1 DSD_NO_VOICE=1`）同样连续 10 秒采样得到上述两条 `TOPMOST … aff=0x11` 结果。对照实验（`build/test_size*.js`、`test_aff*.js`）留档于 `build/`（不入库）。
