@@ -245,7 +245,7 @@ function openSettingsWindow() {
     return;
   }
   settingsWin = new BrowserWindow({
-    width: 1000, height: 880, minWidth: 780, minHeight: 600,
+    width: 1040, height: 760, minWidth: 900, minHeight: 580,
     title: 'DSDiveX',
     backgroundColor: '#0a0c12',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
