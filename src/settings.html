@@ -51,21 +51,17 @@
   .sidebar {
     width: var(--sidebar-w); flex: none;
     display: flex; flex-direction: column;
-    padding: 14px 10px 12px;
+    padding: 12px 10px 12px;
     background: linear-gradient(180deg, rgba(30, 33, 44, .72), rgba(16, 18, 25, .8));
     -webkit-backdrop-filter: blur(28px) saturate(180%);
     backdrop-filter: blur(28px) saturate(180%);
     border-right: 1px solid var(--stroke);
   }
-  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; min-width: 0; }
   .logo { width: 36px; height: 36px; border-radius: 10px; overflow: hidden; flex: none;
     background: #10141f; box-shadow: 0 4px 14px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(255, 255, 255, .08); }
   .logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .brand-text { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
-  .brand-name { font-size: 15px; font-weight: 700; letter-spacing: -.015em; }
-  .brand-sub { font-size: 11px; color: var(--text-3); }
 
-  .nav { flex: 1; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 2px; padding-bottom: 8px; }
+  .nav { flex: 1; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 2px; padding: 2px 0 8px; }
   .nav-group { height: 24px; display: flex; align-items: center; padding: 10px 10px 0; font-size: 10.5px; font-weight: 600;
     color: var(--text-3); letter-spacing: .06em; }
   .nav-item {
@@ -249,11 +245,18 @@
   details.adv[open] > summary::before { transform: rotate(45deg); }
   details.adv .adv-body { margin-top: 12px; }
 
-  .about-hero { display: flex; align-items: center; gap: 14px; }
-  .about-hero .logo { width: 56px; height: 56px; border-radius: 14px; }
-  .about-title { font-size: 20px; font-weight: 700; letter-spacing: -.02em; line-height: 1.2; }
-  .about-sub { color: var(--text-2); font-size: 12px; margin-top: 2px; }
-  .about-line { font-size: 12.5px; color: var(--text-2); line-height: 1.8; }
+  .about-card { padding: 26px 22px 20px; }
+  .about-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 5px; }
+  .about-logo { width: 84px; height: 84px; border-radius: 20px; overflow: hidden; flex: none; margin-bottom: 6px;
+    background: #10141f; box-shadow: 0 14px 34px -10px rgba(0, 0, 0, .75), inset 0 0 0 1px rgba(255, 255, 255, .08); }
+  .about-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .about-title { font-size: 24px; font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
+  .about-sub { color: var(--text-2); font-size: 13px; }
+  .about-ver { margin-top: 5px; display: inline-flex; align-items: center; height: 24px; padding: 0 11px; border-radius: 999px;
+    background: var(--bg-input); border: 1px solid var(--stroke); color: var(--text-2); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .about-divider { height: 1px; background: rgba(255, 255, 255, .06); margin: 18px 0 6px; }
+  .about-kv dd { font-weight: 550; }
+  .about-foot { margin-top: 10px; text-align: center; color: var(--text-3); font-size: 12px; }
   pre#log { margin: 0; height: 380px; overflow: auto; background: var(--bg-inset); border: 1px solid var(--stroke);
     border-radius: 12px; padding: 10px 12px; font: 11.5px/1.65 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text-2); white-space: pre-wrap; word-break: break-all; }
   .log-user { color: #ffb340; }
@@ -309,13 +312,6 @@
 <body>
 <div class="app">
   <aside class="sidebar">
-    <div class="brand">
-      <div class="logo"><img src="../assets/icons/icon-square.png" alt="DSDiveX"></div>
-      <div class="brand-text">
-        <span class="brand-name">DSDiveX</span>
-        <span class="brand-sub">v0.3.0 · macOS Agent</span>
-      </div>
-    </div>
     <nav class="nav" aria-label="设置分类">
       <div class="nav-group">服务</div>
       <button class="nav-item active" type="button" data-view="overview" data-title="概览" aria-current="page">
@@ -538,17 +534,21 @@
 
       <!-- 关于 -->
       <section class="view" id="view-about">
-        <div class="card">
+        <div class="card about-card">
           <div class="about-hero">
-            <div class="logo"><img src="../assets/icons/app-icon-512.png" alt="DSDiveX"></div>
-            <div>
-              <div class="about-title">DSDiveX</div>
-              <div class="about-sub">macOS 桌面 GUI Agent · 语音下指令 · 版本 0.3.0</div>
-            </div>
+            <div class="about-logo"><img src="../assets/icons/app-icon-512.png" alt="DSDiveX"></div>
+            <div class="about-title">DSDiveX</div>
+            <div class="about-sub">macOS 桌面 GUI Agent · 语音下指令</div>
+            <div class="about-ver">版本 0.3.0</div>
           </div>
-          <div style="height:1px;background:rgba(255,255,255,.06);margin:14px 0"></div>
-          <div class="about-line">软件开发者：FangKuaiAAA（bilibili-方x盒），个人和 WorkBuddy 完成。</div>
-          <div class="about-line">开源许可证：GNU GPL v3.0</div>
+          <div class="about-divider"></div>
+          <dl class="kv about-kv">
+            <div><dt>开发者</dt><dd>FangKuaiAAA（bilibili-方x盒）</dd></div>
+            <div><dt>平台</dt><dd>macOS · Apple Silicon（arm64）</dd></div>
+            <div><dt>运行栈</dt><dd>Electron 38 · Swift helper · Python 语音</dd></div>
+            <div><dt>开源许可证</dt><dd>GNU GPL v3.0</dd></div>
+          </dl>
+          <div class="about-foot">个人和 WorkBuddy 完成。</div>
         </div>
       </section>
 

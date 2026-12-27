@@ -6,34 +6,40 @@
 <style>
   :root {
     --text: #f5f5f7;
-    --text-2: rgba(235, 235, 245, .66);
-    --text-3: rgba(235, 235, 245, .42);
+    --text-2: rgba(235, 235, 245, .68);
+    --text-3: rgba(235, 235, 245, .44);
     --accent: #0a84ff;
     --green: #30d158;
     --orange: #ff9f0a;
     --red: #ff453a;
-    --stroke: rgba(255, 255, 255, .1);
-    --fill: rgba(255, 255, 255, .07);
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   }
   html, body {
     margin: 0; padding: 0; width: 100%; height: auto; min-height: 100%;
     background: transparent; overflow: visible; user-select: none; -webkit-user-select: none; pointer-events: none;
   }
   * { box-sizing: border-box; }
+
+  /* 分离式指示器：不再是一整块卡片，而是若干各自独立的玻璃小岛，垂直堆叠在顶部中央 */
   #card {
-    width: 180px; min-height: 180px; height: auto; border-radius: 24px;
-    background: linear-gradient(180deg, rgba(34, 38, 50, .82), rgba(20, 22, 30, .86));
-    border: 1px solid var(--stroke);
-    box-shadow: 0 14px 34px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .12);
-    padding: 8px 12px 12px;
-    display: flex; flex-direction: column; gap: 6px;
+    width: 180px; min-height: 180px; height: auto;
+    padding: 2px 2px 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 7px; flex-wrap: nowrap;
+    background: transparent; border: none; box-shadow: none;
     color: var(--text);
     font: 11px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
     -webkit-font-smoothing: antialiased;
     letter-spacing: .005em;
   }
-  /* 顶部小圆形图标区（圆形图标，放大到 200%） */
-  .badge { display: flex; justify-content: center; align-items: center; padding: 0 0 2px; }
+  /* 所有模块共用的玻璃材质 */
+  .module {
+    background: linear-gradient(180deg, rgba(42, 46, 60, .88), rgba(18, 20, 28, .92));
+    border: 1px solid rgba(255, 255, 255, .11);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(255, 255, 255, .12);
+  }
+
+  /* ① 顶部圆形 logo 小岛（圆形小 logo 保持原样） */
+  .badge { display: flex; justify-content: center; align-items: center; padding: 0; flex: none; }
   .icon-circle {
     width: 64px; height: 64px; border-radius: 50%; overflow: hidden;
     background: #0b1425; box-shadow: 0 2px 10px rgba(0,0,0,.42);
@@ -41,7 +47,11 @@
   }
   .icon-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-  .top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  /* ② 状态胶囊：状态点 + 状态文字 + 步骤 */
+  .status-pill {
+    display: flex; align-items: center; gap: 6px; max-width: 176px;
+    padding: 5px 11px 5px 10px; border-radius: 999px;
+  }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; flex: none;
     transition: background-color .25s ease, box-shadow .25s ease; }
   .dot.planning, .dot.resetting { background: var(--orange); box-shadow: 0 0 0 3px rgba(255, 159, 10, .18); }
@@ -51,10 +61,13 @@
   .dot.stopped { background: #8e8e93; }
   #state { font-weight: 650; font-size: 12px; line-height: 1.25; letter-spacing: -.01em; min-width: 0;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #step { margin-left: auto; flex: none; color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums;
-    font-size: 10px; background: var(--fill); border-radius: 999px; padding: 1px 6px; }
+  #step { margin-left: auto; flex: none; color: var(--text-3); font-weight: 600; font-variant-numeric: tabular-nums; font-size: 10px; }
 
-  #voice { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 10px; min-height: 15px; }
+  /* ③ 语音胶囊：声波条 + 语音状态 */
+  #voice {
+    display: flex; align-items: center; gap: 6px; max-width: 176px;
+    padding: 4px 11px; border-radius: 999px; color: var(--text-2); font-size: 10px; min-height: 24px;
+  }
   #bars { display: inline-flex; align-items: center; gap: 2px; height: 12px; flex: none; }
   #bars i { display: block; width: 2.5px; border-radius: 2px; background: var(--accent); height: 4px; opacity: .55; }
   #voice.speaking #bars i { opacity: 1; animation: bar 0.66s ease-in-out infinite alternate; }
@@ -68,35 +81,54 @@
   @keyframes bar { from { height: 3px; } to { height: 11px; } }
   #voiceText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  /* 用户说的话：完整显示，不截断、不限行数 */
+  /* ④ 用户说的话：独立蓝色气泡，完整显示不截断 */
   #userBlock {
-    display: none; background: rgba(10, 132, 255, .12); border: 1px solid rgba(10, 132, 255, .28);
-    border-radius: 10px; padding: 5px 7px;
+    display: none; width: 176px; border-radius: 15px; padding: 6px 9px;
+    background: linear-gradient(180deg, rgba(10, 132, 255, .22), rgba(10, 132, 255, .12));
+    border: 1px solid rgba(10, 132, 255, .34);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .1);
   }
-  #userBlock.on { display: block; }
-  #userLabel { color: #6cb6ff; font-size: 9px; font-weight: 700; letter-spacing: .04em; margin-bottom: 1px; }
+  #userBlock.on { display: block; animation: rise .22s var(--ease-out) both; }
+  #userLabel { color: #8ec5ff; font-size: 9px; font-weight: 700; letter-spacing: .05em; margin-bottom: 1px; }
   #userText {
-    color: #e8f3ff; font-size: 11px; font-weight: 600; line-height: 1.45;
+    color: #eef6ff; font-size: 11px; font-weight: 600; line-height: 1.45;
     white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
     max-height: none; overflow: visible;
   }
-  /* 模型最终输出：完整显示 */
+
+  /* ⑤ 模型最终输出：独立绿色气泡 */
   #say {
-    display: none; color: #9ae6ad; font-size: 10.5px; font-weight: 600; line-height: 1.45;
+    display: none; max-width: 176px; border-radius: 13px; padding: 6px 10px;
+    background: linear-gradient(180deg, rgba(48, 209, 88, .16), rgba(48, 209, 88, .08));
+    border: 1px solid rgba(48, 209, 88, .3);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .08);
+    color: #9ae6ad; font-size: 10.5px; font-weight: 600; line-height: 1.45;
     white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
   }
-  #say.on { display: block; }
+  #say.on { display: block; animation: rise .22s var(--ease-out) both; }
+
+  /* ⑥ 提示气泡 */
   #msg {
+    max-width: 176px; border-radius: 14px; padding: 5px 10px; text-align: center;
     color: var(--text-3); font-size: 10px; overflow: hidden; word-break: break-word; line-height: 1.45;
     display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
   }
-  #flash { height: 13px; font-size: 10px; color: #5ee08a; font-weight: 650; overflow: hidden; white-space: nowrap; flex: none; letter-spacing: .01em; }
 
+  /* ⑦ 瞬时反馈小胶囊 */
+  #flash {
+    display: none; align-items: center; height: 22px; padding: 0 10px; border-radius: 999px;
+    color: #5ee08a; font-size: 10px; font-weight: 650; letter-spacing: .01em;
+    white-space: nowrap; overflow: hidden; flex: none;
+  }
+  #flash:not(:empty) { display: inline-flex; animation: rise .18s var(--ease-out) both; }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(5px) scale(.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
     #voice.speaking #bars i, #voice.transcribing #bars i { animation: none; opacity: 1; height: 7px; }
+    #userBlock.on, #say.on, #flash:not(:empty) { animation: none; }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-    #card { background: #14161d; }
+    .module, #userBlock, #say { background: #14161d; }
   }
 </style>
 </head>
@@ -107,12 +139,14 @@
       <img src="../assets/icons/icon-circle.png" alt="DSDiveX">
     </div>
   </div>
-  <div class="top"><span class="dot" id="dot"></span><span id="state">待机</span><span id="step">0/0</span></div>
-  <div id="voice"><span id="bars"><i></i><i></i><i></i><i></i></span><span id="voiceText">语音启动中…</span></div>
+  <div class="module status-pill">
+    <span class="dot" id="dot"></span><span id="state">待机</span><span id="step">0/0</span>
+  </div>
+  <div class="module" id="voice"><span id="bars"><i></i><i></i><i></i><i></i></span><span id="voiceText">语音启动中…</span></div>
   <div id="userBlock"><div id="userLabel">我说</div><div id="userText"></div></div>
   <div id="say"></div>
-  <div id="msg">说一句话开始，或双击 Esc 停止</div>
-  <div id="flash"></div>
+  <div class="module" id="msg">说一句话开始，或双击 Esc 停止</div>
+  <div class="module" id="flash"></div>
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -185,7 +219,7 @@
     voiceLoading = !v || v.state === 'starting';
     renderStateLabel();
     const box = $('voice');
-    box.className = '';
+    box.className = 'module';
     if (v.state === 'speaking' || v.state === 'transcribing') box.classList.add(v.state);
     const textMap = {
       starting: '语音加载中…', listening: '正在监听', speaking: '正在聆听…', transcribing: '转写中…', error: v.message || '语音不可用', off: '语音已关闭'
