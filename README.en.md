@@ -59,19 +59,6 @@ Friend link ---- Linux DO community
 ---
 ## Core Advantages
 
-### 🧩 What's New and Better since 2026-12-24
-
-- **One-click Start and Stop**: opening the app shows only the main window and nothing starts on its own. Press **启动服务 (Start Service)** at the top and the rainbow border lights up around the screen, a small status bar appears at the top, and voice recognition plus the computer-operating AI begin loading. Press **停止服务 (Stop Service)** and everything stops and disappears, leaving only the main window.
-- **A familiar settings-style main window**: categories on the left, content on the right, with the current status and the Start/Stop button always visible at the top right. The app icon and name moved to the About page.
-- **A cleaner bar at the top**: just three things — the round logo, a status bar, and a message bubble. While you speak, little bars on the left bounce with your real voice; when a task finishes, the text turns into the green result.
-- **The status bar glows only while working**: a soft rainbow edge fades in around it only when the AI is actually operating the computer, and fades away when done.
-- **The menu bar icon is now a four-way arrow**, no longer the letter "D".
-- **Opening an app just works**: say "open Notes" — if it is not running it launches, if it is in the background it comes to the front, if it is minimized it restores, and if it has no window at all a new one is created automatically.
-- **Faster and steadier**: up to 5 actions in a row per round, and the AI starts doing each one the moment it writes that line instead of waiting for the whole reply. If a step fails, queued actions are cancelled so nothing gets clicked blindly. The separate "wait" command is gone — just send a blank line to wait. The same action is never done twice.
-- **Reads the screen and your words better**: tells apart a category like "files" from an actual file name; opens files via Finder or Spotlight depending on what you said; looks at the picture before clicking; prefers keyboard shortcuts; marks "this might be done" so the next round can confirm.
-- **New tools**: keyboard shortcuts (like `cmd+shift+s`), opening a folder or selecting a file in Finder, and more reliable right-click — Chinese "右键" works too.
-- **Better compatibility and clearer errors**: works down to macOS 13; when a permission check fails it tells you why instead of falsely saying "not granted"; Finder (访达) is now in the voice hotwords so it is not misheard.
-
 ### ⚡ Speed: 0.889s at fastest between two actions
 #### Far ahead — 50%+ faster than peers (just a meme, don't flame 0v0)
 
@@ -213,19 +200,33 @@ When enabled (Settings "首次规划调用" or `planEnabled=true`): `plan()` cap
 5. **Send to the model**: thinking off, streamed back as written, at most 192 tokens back, screenshots at full clarity. The fixed sheet sits first so the server can cache it.
 6. **Read while it writes**: every completed line is parsed at once. Up to 5 actions are taken; the same kind of action may repeat (e.g. clicking 3 different places), but the same spot may only be clicked once per round. When `done`/`fail` appears it is noted and nothing after it is run. `maybe_done` and `may_wait` are only markers, not actions. **The same action is done at most once — within a round and across rounds.**
 7. **Act while it writes, stop on failure**: each action starts as soon as it is parsed, without waiting for the whole reply and with no extra pause between actions. Just before running, the program checks again whether a stop was requested or an earlier action failed — if any action fails, or you pressed stop, every remaining queued action in that batch is cancelled and stale "done" markers are thrown away; the next round looks at the screen fresh. After the whole batch, it waits once for the screen to react and records the app state at that moment.
-8. **To wait, send a blank line**: the separate "wait" command is gone; when the model replies with only a blank line, the program pauses briefly (0.1s) and goes to the next round. That round counts as no action and is not used as the "screen before the last action".
-9. Record the markers for this round, add the step to the history, update the window, and decide whether to finish.
+8. **To wait, send a blank line**: when the model replies with only a blank line, the program pauses briefly (0.1s) and goes to the next round — that round counts as no action and is not used as the "screen before the last action".
+9. Record this round's markers (`maybe_done` / `may_wait`, see §4.3), append the step to history, update the window, and decide whether to stop.
 
 ### 4.3 Two Optional Markers: `maybe_done` and `may_wait`
 
-After its actions, the model may add a marker on its own line (not an action, and it doesn't use up the 5-action budget). The program never runs it as a command; it only gives later rounds a reminder:
+Besides action lines, the model may add a small marker on its own line after its actions. It is not an action, does not use up the 5-action budget, and the program never "runs" it — its only job is to leave a short reminder for later rounds, so the model takes fewer wrong turns.
 
-| Marker | When the model writes it | What the program does |
-|---|---|---|
-| `maybe_done` | When it thinks "this step may have finished the task" | The next round tells the model: the last step thought it might be done — check the screen carefully; if it really is done, output `done`, otherwise keep going. Mentioned for one round only. |
-| `may_wait` (also `maybe_wait` or Chinese "可能需要等待" etc.) | When it thinks "the next step may need a wait": just started an app, opened a web page or link, opened a file or window, clicked a button that loads something, submitted a form, exported/saved/synced, opened Spotlight, switched workspace… | The program notes "remind for at most the next two rounds". If the model starts doing anything in those rounds, the reminder stops immediately; if it keeps doing nothing, it ends by itself after two rounds. It starts over with every new task. |
+- **`maybe_done`: tells the next round "this might be finished".**
+  When the model thinks "this step may have completed the whole task", it writes `maybe_done` on its own line after the action. The next round then carries the hint: "the previous step thought it might be done — check the screen carefully: if it really is done, output `done`; otherwise keep going". The reminder lasts one round only; nothing is carried further if the model doesn't write it again. Logged as `maybe_done_prev / maybe_done_out`.
 
-> The "ends after two rounds / ends as soon as the model acts" rules and the alternative spellings live only inside the program and are **not written into the instruction sheet**, so they don't confuse the model.
+  Example:
+  ```
+  key enter
+  maybe_done
+  ```
+
+- **`may_wait`: tells the next few rounds "this may need a wait".**
+  When the model expects the next step may need waiting for loading or animation, it writes `may_wait` on its own line (writing `maybe_wait` or Chinese "可能需要等待" is also accepted). Typical cases: just launched/opened an app, just visited a site / typed a URL / clicked a link / searched / refreshed, just opened a file or window, just clicked a button or tab that loads content, just logged in or submitted a form, just exported / saved / uploaded / synced, just opened Spotlight or a command palette, just switched account or workspace — or anything where the screen is expected to change by itself.
+  Once recorded, the next **at most two rounds** carry the hint: "the previous step thought the next step may need a wait — but the actual screen still rules: if it has loaded, carry on normally; if it is still loading, leave this round empty". If the model starts doing any real action during those rounds, the reminder stops immediately; if it keeps waiting, it ends by itself after two rounds. It starts over with every new task. Logged as `may_wait_prev / may_wait_out / may_wait_ttl`.
+
+  Example:
+  ```
+  open Safari
+  may_wait
+  ```
+
+> When it ends and the alternative spellings live only inside the program and are **not written into the instruction sheet**, so the prompt doesn't pick up irrelevant details.
 
 ### 4.4 Stop Conditions
 
@@ -285,6 +286,8 @@ Written to `~/Library/Application Support/dsdivex-mac/runs/run-<timestamp>.json`
 | `maybe_done` / `may_wait` | Optional marker lines (not tools, outside the 5-tool budget): "this action may have completed the task" / "the next step may need waiting"; see §4.3 |
 | `done <message>` / `fail <reason>` | Finish (must be on its own final line; message/reason **fewer than 10 characters**) |
 
+> Note: `open` handles both opening and switching apps — launches if not running, brings it forward if in the background, restores it if minimized, and creates a new window when there is none. `hotkey` sends keyboard shortcuts, `finder` opens a folder or selects a file in Finder, and right-click is `r`; Chinese and English spellings (`右键`, `right click`, `rc`) are all accepted.
+
 ### Event-driven wait
 
 After all actions in a batch are done, the program waits once for the screen to react before the next screenshot (up to 400ms; the screen counts as settled after 70ms with no change; it returns after 200ms if nothing changes at all). It watches three things at the same time: whether the screen picture changed, whether any window control sent a notification, and whether an app or window opened or switched. The result tells the model:
@@ -313,10 +316,10 @@ After all actions in a batch are done, the program waits once for the screen to 
 - **How to tell something is "off"**: a button turns from highlighted to gray/white/clear, or the related list disappears (e.g. the Wi-Fi or Bluetooth list is gone) — either one means it is off.
 - **Do the same thing only once**: if an action leaves the screen unchanged, wait a round and look again; every operation (click, typing, shortcut, scrolling, dragging, opening a window, etc.) is done only once — if it didn't work, wait a round and re-read the screen, or try a new way.
 - **When to wait**:
-  - To wait, reply with a blank line (the separate "wait" command is gone). If clicking a normal button does nothing, wait one round; after 3 empty rounds with no change it probably missed — don't click repeatedly, try a new way. Rounds spent waiting for loading don't count toward those 3.
+  - To wait, reply with a blank line. If clicking a normal button does nothing, wait one round; after 3 empty rounds with no change it probably missed — don't click repeatedly, try a new way. Rounds spent waiting for loading don't count toward those 3.
   - How to tell it is still loading: spinner, progress bar, blank or half-drawn page, gray placeholder blocks where content will appear — yes. Already fully drawn, even if showing an error — no.
   - **After opening a web page, launching an app, or opening a file/window that needs to load**: if it is still loading, end this round and reply only with a blank line every round until it finishes. Signals: the screenshot shows a loading page or an app popping up, or something that should appear hasn't appeared/opened/been drawn yet, or the previous round (or the most recent round that actually did something, if the last one was empty) did something that needs loading. If it is loaded, carry on normally. **While waiting, don't repeat anything** — including typing the URL again or reopening the app, anything that would restart loading. Loading waits are capped at 5 rounds; after that, try another way or `fail`.
-- **Two small markers**: `maybe_done` (might be finished) and `may_wait` (next step may need a wait) — see the table in §4.3 for when to use them.
+- **Two small markers (important)**: `maybe_done` means "this step may have finished the task" and tells the next round to check and wrap up; `may_wait` means "the next step may need to wait for loading or animation" and is reminded for at most the next two rounds — the actual screen still rules, and it ends as soon as the model acts or after two rounds. When to write them and how the program handles them: see §4.3.
 - **Search**: when the user says search/find/look up, start with `spotlight "keywords"`; Spotlight has an opening animation, so wait a round after calling it; single-click apps, double-click files or folders; don't click something already open again.
 - **Default browser is Safari**.
 - **When a task counts as done**: some tasks show it on the page (content appears, title is right, the target item is there) — confirm and immediately output `done`. Other tasks give no confirmation at all; once the actions are done, it is done — don't sit waiting for a message that never comes. Before deciding, compare both screenshots, app changes and the goal; a visible change means the last action worked.
@@ -413,6 +416,10 @@ On config changes: if any ASR-related field changes, the voice process is **auto
 | Accessibility | CGEvent mouse/keyboard injection, AX tree and actions |
 | Input monitoring | Global double-Esc listener |
 | Microphone | Always-on voice listening |
+
+- The native helper is built with **macOS 13.0** as the minimum target; on macOS 13 screenshots use a compatible single-frame capture path, so older systems don't fail to start.
+- If the helper that checks permissions doesn't start properly, the permissions page shows 「检测失败」 and the reason instead of falsely reporting 「未授权」.
+- Voice hotwords always include 「访达 / Finder」 at the very front, so they are never cut off by the 180-entry cap.
 
 ---
 
@@ -630,28 +637,31 @@ The packaging script ad-hoc signs the app (`com.dsdivex.mac`); it is not notariz
 
 ## Changelog Addendum (2026-12-27, 0.4.0, `feat/start-stop-service-ui` merged into main)
 
-> Follows the changelog above and lists every final change kept since 2026-12-26.
+> Follows the changelog above and lists the changes kept since 2026-12-26.
 
 **Starting up and the main window**
-- Added **Start Service / Stop Service** at the top of the main window: opening the app shows only the main window and nothing starts by itself; pressing Start brings up the rainbow border and top bar and loads voice and AI; pressing Stop closes everything and keeps only the settings window. The menu bar's right-click menu has the same switch.
-- The main window was rebuilt in a System-Settings-like two-column style: categories on the left, status and Start/Stop always at the top right. The app icon and name moved to the About page, and the extra hint text by the save bar is gone — only the Save button remains.
-- The menu bar icon is now a four-way arrow (no longer the letter "D").
+- Added **Start Service / Stop Service** at the top of the main window: opening the app shows only the main window; pressing Start brings up the rainbow border and top bar and loads voice and AI; pressing Stop closes everything and keeps only the settings window. The menu bar's right-click menu has the same switch.
+- The main window uses a System-Settings-like two-column layout: categories on the left, status and Start/Stop always at the top right; the app icon and name moved to the About page; the save bar keeps only the Save button.
+- The menu bar icon is a four-way arrow, no longer the letter "D".
 
 **The top bar**
-- Reduced to three things: the round logo (slightly bigger, 72 pixels), one status bar (running status and voice status merged together, showing bars that bounce with your real voice), and one message bubble ("我说" removed; you speak in blue, the AI's answer replaces it in green when done).
-- The rainbow glow moved from the message bubble onto the status bar: a full ring of 5 layers, fainter outward, taking 32 seconds for one slow turn; it fades in only when the AI is operating the computer and fades out when done. The window was widened to 310 pixels to fit the glow.
+- Reduced to three parts: a 72px round logo, a 264px status bar (running status and voice status merged, showing a real volume waveform while you speak), and a 176px message bubble (user input in blue, replaced in place by the green model result when done).
+- The rainbow glow moved from the message bubble to the status bar: a full ring of 5 layers, fainter outward, one slow turn every 32 seconds; it fades in only while the AI is operating the computer and fades out when done. The window was widened to 310px to fit it.
 
-**Steadier AI**
-- Opening and switching to apps merged into one `open`: launches if not running, brings it forward if in the background, restores it if minimized, and creates a new window if there is none.
-- The separate "wait" command was removed — send a blank line to wait.
-- Each line the model writes is executed immediately; if a step fails or you press stop, the rest of the queue is cancelled so nothing is clicked blindly; a half-written line left by a broken connection is discarded too.
-- Two new markers: `maybe_done` (might be finished) and `may_wait` (next step may need a wait, reminded for at most two rounds).
-- Clearer waiting rules: wait a round when a click changes nothing; after 3 empty rounds on a normal button, switch approach; when opening a web page or app needs loading, skip every round until it finishes, up to 5 rounds, with no repeated operations while waiting; content not drawn yet also counts as loading.
-- The instruction sheet for the model was filled in: who it is, earlier tasks are reference only, no chat prose, use on-screen notes, click the target center, look at the picture first, category vs name, three steps to fill an input, shortcuts first (address bar, new tab, new window), two ways to open files, right-click menus, and more.
-- After opening or switching to an app, the model is now told clearly whether it was "newly opened", "switched to", or "had no window, so one was created".
+**Execution and tools**
+- Opening and switching to apps merged into one `open`: launches if not running, brings it forward if in the background, restores it if minimized, and creates a new window when there is none.
+- **Highlight: two new optional marker lines**
+  - **`maybe_done`**: when the model thinks "this action may have completed the whole task", it writes this on its own line after the action. The next round receives 「上轮标记：maybe_done=true」 as a hint for checking whether to wrap up; it lasts one round only.
+  - **`may_wait`**: when the model expects "the next step may need to wait for loading or animation" (launching an app, visiting a site, opening a file or window, clicking a loading button or tab, submitting a form, exporting/saving/uploading/syncing, opening Spotlight, switching workspace, etc.), it writes this on its own line. The next at most two rounds receive 「上轮标记：may_wait=true」 as a hint, but the actual screen still rules; if the model starts a real action in the meantime the hint ends immediately, otherwise it ends by itself after two rounds.
+  - The end rules and alternate spellings are kept inside the program only and are not written into the prompt.
+- Waiting and loading rules: wait a round with a blank line when a click changes nothing; after 3 empty rounds on a normal control, switch approach; after visiting a page or launching an app that needs loading, skip every round with a blank line until it finishes, up to 5 rounds, with no repeated operations while waiting (including typing the URL or reopening the app); content not yet open or drawn also counts as loading; if the previous round was empty, backtrack to the most recent round that actually did something.
+- Streaming execution: each line the model writes is executed immediately; if a step fails or the user stops, the rest of the batch is cancelled and stale completion markers are discarded; a half-written line left by a broken connection is dropped.
+- Prompt additions: identity header, earlier tasks are reference only, no chat prose (use on-screen notes, under 10 characters), click the target center and never guess outside the screenshot, look at the picture first, category vs concrete name, three steps to fill an input, shortcuts first (`cmd+l/cmd+t/cmd+n`), two ways to open files, right-click menus, reply in the user's language, and more.
+- The receipt for `open` now distinguishes "newly opened", "switched to", and "had no window, created one".
 
-**Docs and installer**
-- Version bumped to **0.4.0**; the feature descriptions and runtime flow in `README.md` / `README.en.md` were rewritten to match how the app works now; the full prompt snapshot was updated; `DSDiveX.app` and `DSDiveX.dmg` were rebuilt (including icons and the menu bar arrow).
+**Compatibility, docs and installer**
+- Minimum macOS 13; a failed permission check shows "检测失败" and the reason instead of falsely saying "not granted"; Finder (访达) is included in installed apps and pinned first in voice hotwords.
+- Version **0.4.0**; the feature descriptions in `README.md` / `README.en.md` were rewritten to match the current app; the full prompt snapshot was updated; `DSDiveX.app` and `DSDiveX.dmg` were rebuilt.
 
 ---
 
