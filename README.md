@@ -561,11 +561,11 @@ Python 运行时查找顺序：`DSD_VOICE_PYTHON` → 打包内嵌 `Contents/Res
 ### 15.1 准备
 
 1. **一个 DeepSeek API Key**：主 Agent 用它驱动电脑操作。到 [DeepSeek 开放平台](https://platform.deepseek.com/) 申请，填到设置页的 `apiKey`。
-2. **语音模型包**（可选，但默认语音监听需要）：下载 `DSDiveX-models-v0.1.0-macos-arm64.zip`，解压到 `~/Documents/DSDiveXMODLE/`：
+2. **语音模型包**（可选，但默认语音监听需要）：下载 `DSDiveX-models-v0.4.0-macos-arm64.zip`（各版本模型包内容相同），解压到 `~/Documents/DSDiveXMODLE/`：
 
    ```bash
    mkdir -p "$HOME/Documents/DSDiveXMODLE"
-   unzip -q DSDiveX-models-v0.1.0-macos-arm64.zip -d "$HOME/Documents/DSDiveXMODLE"
+   unzip -q DSDiveX-models-v0.4.0-macos-arm64.zip -d "$HOME/Documents/DSDiveXMODLE"
    # 解压后应有：~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16/ 与 .../models/silero_vad.onnx
    ```
 

@@ -560,11 +560,11 @@ For users who just want to **use it directly** (macOS Apple Silicon / arm64).
 ### 15.1 Preparation
 
 1. **A DeepSeek API Key**: the main agent uses it to drive computer operations. Apply at [DeepSeek Open Platform](https://platform.deepseek.com/), then fill it into `apiKey` in Settings.
-2. **Voice model pack** (optional, but needed for the default voice listening): download `DSDiveX-models-v0.1.0-macos-arm64.zip` and extract it to `~/Documents/DSDiveXMODLE/`:
+2. **Voice model pack** (optional, but needed for the default voice listening): download `DSDiveX-models-v0.4.0-macos-arm64.zip` (the model pack is identical across releases) and extract it to `~/Documents/DSDiveXMODLE/`:
 
    ```bash
    mkdir -p "$HOME/Documents/DSDiveXMODLE"
-   unzip -q DSDiveX-models-v0.1.0-macos-arm64.zip -d "$HOME/Documents/DSDiveXMODLE"
+   unzip -q DSDiveX-models-v0.4.0-macos-arm64.zip -d "$HOME/Documents/DSDiveXMODLE"
    # should contain: ~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16/ and .../models/silero_vad.onnx
    ```
 
