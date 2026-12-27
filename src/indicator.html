@@ -7,7 +7,7 @@
   :root {
     --text: #f5f5f7;
     --text-2: rgba(235, 235, 245, .68);
-    --text-3: rgba(235, 235, 245, .46);
+    --text-3: rgba(235, 235, 245, .48);
     --accent: #0a84ff;
     --green: #30d158;
     --orange: #ff9f0a;
@@ -20,10 +20,10 @@
   }
   * { box-sizing: border-box; }
 
-  /* 分离式指示器（极简）：圆形 logo + 用户消息气泡 + 仅 2 个核心模块（状态/语音卡 + 步骤/结果明细） */
+  /* 极简分离式：圆形 logo + 一条横向长状态栏（状态球/真实波形 + 合并状态 + 步数）+ 用户/模型合并消息气泡 */
   #card {
     width: 180px; min-height: 180px; height: auto;
-    padding: 6px 5px 10px;
+    padding: 6px 2px 10px;
     display: flex; flex-direction: column; align-items: center; gap: 7px; flex-wrap: nowrap;
     background: transparent; border: none; box-shadow: none;
     color: var(--text);
@@ -31,7 +31,7 @@
     -webkit-font-smoothing: antialiased;
     letter-spacing: .005em;
   }
-  /* 玻璃材质：不透明度约 90%+；阴影收紧在窗口内，避免被窗口边界裁切出现方形灰影 */
+  /* 玻璃材质：不透明度约 94%；阴影收紧在窗口内，避免被窗口边界裁切出现方形灰影 */
   .module {
     background: linear-gradient(180deg, rgba(40, 44, 58, .94), rgba(22, 24, 33, .94));
     border: 1px solid rgba(255, 255, 255, .13);
@@ -47,28 +47,14 @@
   }
   .icon-circle img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-  /* 用户说的话：独立蓝色气泡（不透明度 95%），完整显示不截断 */
-  #userBlock {
-    display: none; width: 100%; max-width: 170px; border-radius: 14px; padding: 6px 10px;
-    background: linear-gradient(180deg, rgba(24, 58, 108, .95), rgba(16, 42, 82, .95));
-    border: 1px solid rgba(96, 160, 255, .42);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .1);
+  /* 横向状态栏：尽量长、不要高（宽 176，高 38） */
+  .bar {
+    width: 100%; max-width: 176px; height: 38px; flex: none;
+    padding: 0 12px; border-radius: 14px;
+    display: flex; align-items: center; gap: 8px;
   }
-  #userBlock.on { display: block; animation: rise .22s var(--ease-out) both; }
-  #userLabel { color: #9cc8ff; font-size: 9px; font-weight: 700; letter-spacing: .05em; margin-bottom: 1px; }
-  #userText {
-    color: #eef6ff; font-size: 11px; font-weight: 600; line-height: 1.45;
-    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
-    max-height: none; overflow: visible;
-  }
-
-  /* 核心项 ①：状态 + 语音 合体卡 */
-  .sv-card {
-    width: 100%; max-width: 170px; flex: none;
-    padding: 7px 12px 7px; border-radius: 18px;
-    display: flex; flex-direction: column; gap: 5px;
-  }
-  .sv-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  /* 状态球：未输入时是圆点；输入中（录音/转写）换成真实语音波形 */
+  .viz { width: 20px; height: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: #8e8e93; flex: none;
     transition: background-color .25s ease, box-shadow .25s ease; }
   .dot.planning, .dot.resetting { background: var(--orange); box-shadow: 0 0 0 3px rgba(255, 159, 10, .18); }
@@ -76,47 +62,43 @@
   .dot.done { background: var(--green); box-shadow: 0 0 0 3px rgba(48, 209, 88, .18); }
   .dot.error { background: var(--red); box-shadow: 0 0 0 3px rgba(255, 69, 58, .18); }
   .dot.stopped { background: #8e8e93; }
-  #state { font-weight: 650; font-size: 12px; line-height: 1.25; letter-spacing: -.01em; min-width: 0;
+  .wave { display: none; align-items: center; gap: 2px; height: 16px; }
+  .wave i { display: block; width: 2px; height: 4px; border-radius: 1px; background: var(--accent); transition: height .06s linear; }
+  .viz.input .dot { display: none; }
+  .viz.input .wave { display: inline-flex; }
+  .viz.transcribing .wave i { background: var(--orange); }
+
+  #state { font-weight: 650; font-size: 12.5px; line-height: 1.25; letter-spacing: -.01em; min-width: 0;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #step { margin-left: auto; flex: none; color: var(--text-3); font-weight: 600; font-variant-numeric: tabular-nums; font-size: 10px; }
 
-  .sv-voice {
-    display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 16px;
-    padding-top: 5px; border-top: 1px solid rgba(255, 255, 255, .08);
-    color: var(--text-2); font-size: 10px;
+  /* 用户输入 / 模型返回 合并气泡（去掉“我说”标签；模型返回时文字替换掉用户输入并变绿） */
+  #bubble {
+    display: none; width: 100%; max-width: 176px; border-radius: 14px; padding: 7px 11px;
+    background: linear-gradient(180deg, rgba(24, 58, 108, .95), rgba(16, 42, 82, .95));
+    border: 1px solid rgba(96, 160, 255, .42);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .32), inset 0 1px 0 rgba(255, 255, 255, .1);
   }
-  #bars { display: inline-flex; align-items: center; gap: 2px; height: 12px; flex: none; }
-  #bars i { display: block; width: 2.5px; border-radius: 2px; background: var(--accent); height: 4px; opacity: .55; }
-  .sv-voice.speaking #bars i { opacity: 1; animation: bar 0.66s ease-in-out infinite alternate; }
-  .sv-voice.speaking #bars i:nth-child(2) { animation-delay: .12s; }
-  .sv-voice.speaking #bars i:nth-child(3) { animation-delay: .24s; }
-  .sv-voice.speaking #bars i:nth-child(4) { animation-delay: .36s; }
-  .sv-voice.transcribing #bars i { opacity: 1; background: var(--orange); animation: bar 0.5s ease-in-out infinite alternate; }
-  .sv-voice.transcribing #bars i:nth-child(2) { animation-delay: .1s; }
-  .sv-voice.transcribing #bars i:nth-child(3) { animation-delay: .2s; }
-  .sv-voice.transcribing #bars i:nth-child(4) { animation-delay: .3s; }
-  @keyframes bar { from { height: 3px; } to { height: 11px; } }
-  #voiceText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-  /* 核心项 ②：步骤 / 结果明细（运行中显示当前步骤，完成后变绿显示最终输出） */
-  #detail {
-    display: none; max-width: 170px; border-radius: 14px; padding: 5px 10px; text-align: center;
-    color: var(--text-2); font-size: 10px; overflow: hidden; word-break: break-word; line-height: 1.45;
-    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
-  }
-  #detail.final {
+  #bubble.on { display: block; animation: rise .22s var(--ease-out) both; }
+  #bubble.model {
     background: linear-gradient(180deg, rgba(20, 68, 42, .95), rgba(14, 50, 32, .95));
     border-color: rgba(80, 210, 120, .42);
-    color: #aaf0bb; font-size: 10.5px; font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .08);
   }
+  #bubbleText {
+    color: #eef6ff; font-size: 11px; font-weight: 600; line-height: 1.45;
+    white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere;
+    max-height: none; overflow: visible;
+  }
+  #bubble.model #bubbleText { color: #aaf0bb; }
 
   @keyframes rise { from { opacity: 0; transform: translateY(5px) scale(.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
-    .sv-voice.speaking #bars i, .sv-voice.transcribing #bars i { animation: none; opacity: 1; height: 7px; }
-    #userBlock.on { animation: none; }
+    #bubble.on { animation: none; }
+    .wave i { transition: none; }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-    .module, #userBlock, #detail.final { background: #14161d; }
+    .module, #bubble, #bubble.model { background: #14161d; }
   }
 </style>
 </head>
@@ -127,33 +109,28 @@
       <img src="../assets/icons/icon-circle.png" alt="DSDiveX">
     </div>
   </div>
-  <div id="userBlock"><div id="userLabel">我说</div><div id="userText"></div></div>
-  <div class="module sv-card">
-    <div class="sv-row">
-      <span class="dot" id="dot"></span><span id="state">待机</span><span id="step">0/0</span>
-    </div>
-    <div class="sv-voice" id="voice"><span id="bars"><i></i><i></i><i></i><i></i></span><span id="voiceText">语音启动中…</span></div>
+  <div class="module bar">
+    <span class="viz" id="viz">
+      <span class="dot" id="dot"></span>
+      <span class="wave" id="wave"><i></i><i></i><i></i><i></i><i></i></span>
+    </span>
+    <span id="state">正在监听</span>
+    <span id="step" hidden>0/50</span>
   </div>
-  <div class="module" id="detail">说一句话开始，或双击 Esc 停止</div>
+  <div id="bubble"><div id="bubbleText"></div></div>
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
   const card = $('card');
-  const LABEL = { idle: '待机', resetting: '重置中', planning: '规划中', running: '运行中', done: '待机', stopped: '已停止', error: '出错' };
   const ACTIVE = ['resetting', 'planning', 'running'];
+  const BAR_COUNT = 5;
   let lastSizeH = 0;
   let resizeQueued = false;
   let lastStatus = null;
-  let voiceLoading = true; // 启动后语音模型未就绪前为 true
-  function renderStateLabel() {
-    const st = (lastStatus && lastStatus.state) || 'idle';
-    let label = LABEL[st] || st;
-    if (voiceLoading) {
-      if (st === 'idle' || st === 'done') label = '等待语音模型加载';
-      else if (st === 'running') label += '--等待语音模型加载';
-    }
-    $('state').textContent = label;
-  }
+  let voice = { state: 'listening', loading: true };
+  let levels = [0.12, 0.12, 0.12, 0.12, 0.12]; // 最近 5 帧真实语音电平（0..1）
+  let lastUserText = '';
+  let bubble = { mode: '', text: '' };
 
   // 内容变高/变矮时同步窗口高度（保持 180 宽；最小 180 正方形，最高 700）
   function syncSize() {
@@ -169,58 +146,98 @@
     });
   }
 
-  function showUserText(text) {
-    const t = String(text == null ? '' : text).trim();
-    if (!t) return;
-    $('userText').textContent = t;
-    $('userBlock').classList.add('on');
+  function renderWave() {
+    const bars = document.querySelectorAll('#wave i');
+    for (let i = 0; i < bars.length; i++) {
+      const v = Math.max(0, Math.min(1, Number(levels[i]) || 0));
+      bars[i].style.height = Math.round(3 + v * 13) + 'px';
+    }
+  }
+
+  // 合并状态：语音输入 > Agent 活动状态 > 语音加载/错误 > 正在监听/待机
+  function renderStatus() {
+    const st = (lastStatus && lastStatus.state) || 'idle';
+    const vs = voice.state || 'off';
+    const inputting = vs === 'speaking';
+    const transcribing = vs === 'transcribing';
+    $('viz').className = 'viz' + ((inputting || transcribing) ? ' input' : '') + (transcribing ? ' transcribing' : '');
+    $('dot').className = 'dot ' + (st === 'done' ? 'idle' : st);
+
+    let label;
+    if (inputting) label = '正在聆听…';
+    else if (transcribing) label = '转写中…';
+    else if (st === 'planning') label = '规划中';
+    else if (st === 'resetting') label = '重置中';
+    else if (st === 'running') label = '运行中';
+    else if (st === 'error') label = '出错';
+    else if (voice.loading) label = '等待语音模型加载';
+    else if (vs === 'error') label = '语音不可用';
+    else if (vs === 'listening' || vs === 'speaking' || vs === 'transcribing') label = '正在监听';
+    else label = '待机';
+    $('state').textContent = label;
+
+    const step = Number((lastStatus && lastStatus.step) || 0);
+    const max = Number((lastStatus && lastStatus.maxSteps) || 0);
+    const showStep = ACTIVE.includes(st) || (step > 0 && max > 0);
+    $('step').hidden = !showStep;
+    if (showStep) $('step').textContent = step + '/' + max;
     syncSize();
   }
-  // 核心项 ②：有最终输出时优先显示最终输出（绿色）；否则显示当前步骤提示
-  function renderDetail() {
-    const s = lastStatus || {};
-    const st = s.state || 'idle';
-    const finalNow = s.finalMessage && !ACTIVE.includes(st);
-    const el = $('detail');
-    const heading = finalNow ? String(s.finalMessage) : String(s.message || '');
-    el.textContent = heading;
-    el.classList.toggle('final', !!finalNow);
-    el.style.display = heading ? '' : 'none';
+
+  function renderBubble() {
+    const el = $('bubble');
+    if (!bubble.text) { el.className = ''; return; }
+    $('bubbleText').textContent = bubble.text;
+    el.className = 'on' + (bubble.mode === 'model' ? ' model' : '');
+    syncSize();
   }
+
   function applyStatus(s) {
     if (!s) return;
     lastStatus = s;
     const st = s.state || 'idle';
-    $('dot').className = 'dot ' + (st === 'done' ? 'idle' : st);
-    renderStateLabel();
-    $('step').textContent = (s.step || 0) + '/' + (s.maxSteps || 0);
-    renderDetail();
-    syncSize();
+    const finalNow = s.finalMessage && !ACTIVE.includes(st);
+    if (finalNow) {
+      // 模型返回：文字替换掉用户输入（绿色）
+      bubble = { mode: 'model', text: String(s.finalMessage) };
+    } else if (ACTIVE.includes(st) && lastUserText) {
+      // 新任务开始：恢复显示用户的输入（蓝色）
+      bubble = { mode: 'user', text: lastUserText };
+    }
+    renderStatus();
+    renderBubble();
   }
+
   function applyVoice(v) {
     if (!v) return;
-    voiceLoading = !v || v.state === 'starting';
-    renderStateLabel();
-    const box = $('voice');
-    box.className = 'sv-voice';
-    if (v.state === 'speaking' || v.state === 'transcribing') box.classList.add(v.state);
-    const textMap = {
-      starting: '语音加载中…', listening: '正在监听', speaking: '正在聆听…', transcribing: '转写中…', error: v.message || '语音不可用', off: '语音已关闭'
-    };
-    // 用户说的话完整显示在独立区域；状态行只显示状态，不再截断用户文本
-    if (v.lastText) showUserText(v.lastText);
-    const stText = textMap[v.state] || v.message || '';
-    $('voiceText').textContent = stText;
-    $('voiceText').title = stText;
-    syncSize();
+    voice.state = v.state || 'off';
+    voice.loading = v.state === 'starting';
+    if (v.lastText) {
+      lastUserText = String(v.lastText).trim();
+      if (lastUserText) bubble = { mode: 'user', text: lastUserText };
+    }
+    if (v.state === 'speaking') renderWave();
+    renderStatus();
+    renderBubble();
   }
+
+  // 真实语音电平（voice_worker 录音时约 16Hz 推送）
+  function pushLevel(v) {
+    if (voice.state !== 'speaking') return;
+    levels.shift();
+    levels.push(Math.max(0, Math.min(1, Number(v) || 0)));
+    renderWave();
+  }
+
   window.dsapi.onStatus(applyStatus);
   window.dsapi.onVoice(applyVoice);
+  if (typeof window.dsapi.onVoiceLevel === 'function') window.dsapi.onVoiceLevel(pushLevel);
   (async () => {
     const rt = await window.dsapi.getRuntime();
     if (rt && rt.status) applyStatus(rt.status);
     if (rt && rt.voice) applyVoice(rt.voice);
-    syncSize();
+    renderWave();
+    renderStatus();
   })();
 </script>
 </body>

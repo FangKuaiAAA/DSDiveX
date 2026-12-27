@@ -337,6 +337,7 @@ def main():
         emit({"event": "ready", "device": str(sd.query_devices(kind="input").get("name", ""))})
 
     parent_pid = os.getppid()
+    level_frame = 0
     try:
         while not stopped:
             if os.getppid() != parent_pid:
@@ -428,6 +429,16 @@ def main():
                     last_voiced_ms = 0
                     seg = []
                     preroll.clear()
+            # 真实语音电平（仅在录音/输入中发送，约 16Hz）：供顶部指示器绘制真实波形
+            if state == "recording":
+                level_frame += 1
+                if level_frame % 2 == 0:
+                    lvl = (rms ** 0.5) / 0.32
+                    if lvl < 0.0:
+                        lvl = 0.0
+                    elif lvl > 1.0:
+                        lvl = 1.0
+                    emit({"event": "level", "v": round(lvl, 3)})
     finally:
         if stream is not None:
             try:

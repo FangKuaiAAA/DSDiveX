@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('dsapi', {
   onStep: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('step', fn); return () => ipcRenderer.removeListener('step', fn); },
   onPlan: (cb) => { const fn = (_e, d) => cb(d); ipcRenderer.on('plan', fn); return () => ipcRenderer.removeListener('plan', fn); },
   onVoice: (cb) => { const fn = (_e, v) => cb(v); ipcRenderer.on('voice', fn); return () => ipcRenderer.removeListener('voice', fn); },
+  onVoiceLevel: (cb) => { const fn = (_e, v) => cb(v); ipcRenderer.on('voiceLevel', fn); return () => ipcRenderer.removeListener('voiceLevel', fn); },
   onService: (cb) => { const fn = (_e, s) => cb(s); ipcRenderer.on('service', fn); return () => ipcRenderer.removeListener('service', fn); },
   onConfig: (cb) => { const fn = (_e, c) => cb(c); ipcRenderer.on('config', fn); return () => ipcRenderer.removeListener('config', fn); },
 });

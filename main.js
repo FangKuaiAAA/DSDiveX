@@ -564,6 +564,7 @@ app.whenReady().then(async () => {
     modelsDir: localModelsDir(),
     log: (m, level) => { try { if (agent) agent.log(m, level); else console.log(m); } catch (_) {} },
     onState: (s) => { if (!serviceOn && s.state !== 'off') return; lastVoiceState = s; broadcast('voice', s); },
+    onLevel: (v) => { if (serviceOn) broadcast('voiceLevel', v); },
     onFinal: (text, meta) => {
       const t = String(text || '').trim();
       if (!t || !agent || !serviceOn) return;
