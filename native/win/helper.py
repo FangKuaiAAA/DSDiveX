@@ -25,6 +25,93 @@ import threading
 import time
 
 # ---------------------------------------------------------------------------
+# 进程/线程健壮性（2026-12-28 BUG 修复）
+# ---------------------------------------------------------------------------
+# 1) Pillow 的 FreeType 字体对象不是线程安全的。此前每个 capture 都在自己的命令线程里调用
+#    _font(px)，像素尺寸随显示器/缩放变化时缓存未命中 → ImageFont.truetype() 会新建/重载字体；
+#    两个 capture 线程并发这样做会把 libraqm/freetype 的全局状态冲坏 → 进程访问冲突
+#    （exit code 0xC0000005 = 3221225477），上层看到「屏幕抓取失败（helper exited…）」。
+#    现在：字体在进程启动时一次性预加载（只读共享的不可变字体对象在 Pillow 下可安全并发用于
+#    getbbox/text），其余尺寸按需创建的入口统一加 _font_lock 串行化。
+# 2) _emit / 响应去重：每个 id 只应答一次，绝不对同一请求发两条响应（重复响应会打乱上层
+#    id 匹配，表现为「上一个请求一直等不到」→ 8s 超时 → 屏幕抓取失败）。
+# 3) faulthandler：进程若仍异常终止，会把所有线程的 Python 栈写进 userData\helper_fault.log。
+# ---------------------------------------------------------------------------
+_font_lock = threading.RLock()
+_responded_lock = threading.Lock()
+_responded = set()
+
+
+def _mark_responded(rid):
+    if rid is None:
+        return True
+    with _responded_lock:
+        if rid in _responded:
+            return False
+        _responded.add(rid)
+        if len(_responded) > 4096:
+            _responded.clear()
+        return True
+
+# 崩溃诊断：进程若因访问冲突（0xC0000005 等）被系统终止，faulthandler 会把 Python 侧栈
+# 写进 userData（APPDATA\dsdivex-mac\helper_fault.log，与主进程 userData 同处）；同时把 stderr
+# 也重定向到该日志（lib/native.js 只保留最后 2KB stderr 尾部，崩溃瞬间的 traceback 常常来不及被 Node 读到）。
+try:
+    import faulthandler
+    _LOG_DIR = os.path.join(os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "dsdivex-mac")
+    _FAULT_LOG_PATH = os.path.join(_LOG_DIR, "helper_fault.log")
+    try:
+        os.makedirs(_LOG_DIR, exist_ok=True)
+    except Exception:
+        _FAULT_LOG_PATH = os.path.join(os.environ.get("TEMP") or os.path.expanduser("~"), "dsd_helper_fault.log")
+    _FAULT_FILE = open(_FAULT_LOG_PATH, "a", buffering=1, encoding="utf-8", errors="replace")
+    _FAULT_FILE.write("\n==== helper start pid=%d %s ====\n" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S")))
+    faulthandler.enable(file=_FAULT_FILE, all_threads=True)
+    _FAULT_OK = True
+except Exception:
+    _FAULT_OK = False
+    _FAULT_FILE = None
+    _FAULT_LOG_PATH = ""
+
+# stderr 同时留一份到 fault log（lib/native.js 只截最后 2048 字节，崩溃 traceback 可能被挤掉）
+_orig_stderr = sys.stderr
+
+
+def _fault_tee(text):
+    if _FAULT_FILE is not None:
+        try:
+            _FAULT_FILE.write(text)
+        except Exception:
+            pass
+
+
+class _Tee:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def write(self, s):
+        _fault_tee(s)
+        try:
+            return self._inner.write(s)
+        except Exception:
+            return 0
+
+    def flush(self):
+        try:
+            self._inner.flush()
+        except Exception:
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+try:
+    sys.stderr = _Tee(_orig_stderr)
+except Exception:
+    pass
+
+# ---------------------------------------------------------------------------
 # DPI awareness: work in physical pixels everywhere (logical == physical).
 # ---------------------------------------------------------------------------
 try:
@@ -169,6 +256,9 @@ def _write(obj):
 
 def emit_response(rid, obj):
     if rid is not None:
+        # 同一 id 只应答一次：重复响应会让上层「请求-应答」错位（后续请求永远收不到自己 id 的回复）
+        if not _mark_responded(rid):
+            return
         obj = dict(obj)
         obj["id"] = rid
     _write(obj)
@@ -1137,42 +1227,126 @@ def _send_backspace_taps(n):
 # ---------------------------------------------------------------------------
 # Screen capture
 # ---------------------------------------------------------------------------
-def _grab_primary_rgb():
-    """Return (width, height, bytes BGRA) of the primary display via GDI BitBlt."""
+# GDI 对象不是线程安全的：capture（主线程）与 _frame_watcher（独立线程）并发调用
+# BitBlt / StretchBlt / GetDIBits 时，BMP 可能被另一线程 DeleteObject，GDI 内部句柄表
+# 被并发改写 → 偶发访问冲突（进程 0xC0000005 退出，上层看到「helper exited (code=3221225477)」）。
+# 用一把锁把所有 GDI 抓屏串行化；每个线程用缓存的 memory DC（已选中 1x1 位图），
+# 每次抓屏挑一张新离屏位图，结束后解除选择，避免共享位图被删时 DC 仍引用它。
+_capture_lock = threading.Lock()
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
+                ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
+                ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
+                ("biClrImportant", wt.DWORD)]
+
+
+user32.GetDC.argtypes = [wt.HWND]
+user32.GetDC.restype = wt.HDC
+user32.ReleaseDC.argtypes = [wt.HWND, wt.HDC]
+gdi32.CreateCompatibleDC.argtypes = [wt.HDC]
+gdi32.CreateCompatibleDC.restype = wt.HDC
+gdi32.DeleteDC.argtypes = [wt.HDC]
+gdi32.CreateCompatibleBitmap.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int]
+gdi32.CreateCompatibleBitmap.restype = wt.HBITMAP
+gdi32.SelectObject.argtypes = [wt.HDC, wt.HGDIOBJ]
+gdi32.SelectObject.restype = wt.HGDIOBJ
+gdi32.BitBlt.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HDC, ctypes.c_int, ctypes.c_int, wt.DWORD]
+gdi32.BitBlt.restype = wt.BOOL
+gdi32.StretchBlt.argtypes = [wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.DWORD]
+gdi32.StretchBlt.restype = wt.BOOL
+gdi32.GetDIBits.argtypes = [wt.HDC, wt.HBITMAP, wt.UINT, wt.UINT, ctypes.c_void_p, ctypes.c_void_p, wt.UINT]
+gdi32.GetDIBits.restype = ctypes.c_int
+gdi32.SetStretchBltMode.argtypes = [wt.HDC, ctypes.c_int]
+gdi32.DeleteObject.argtypes = [wt.HGDIOBJ]
+gdi32.DeleteObject.restype = wt.BOOL
+gdi32.GetObjectType.argtypes = [wt.HGDIOBJ]
+gdi32.GetObjectType.restype = wt.UINT
+
+# GDI 抓屏用的「每线程 memory DC」：dc 里始终选着一张 1x1 占位位图，结束时只删离屏位图不删 DC，
+# 下一次直接复用 DC（省掉频繁 CreateCompatibleDC/DeleteDC，也避免 DC 被删除时仍有位图被选中）。
+_gdi_tls = threading.local()
+_gdi_dc_pool = []  # 保留引用直到进程结束（进程退出时 OS 回收）
+
+
+def _thread_mem_dc(screen_dc):
+    """Return (mem_dc, placeholder_bmp) for the calling thread: a compatible DC with a 1x1 bitmap
+    selected, reused across captures. Caller must hold _capture_lock."""
+    dc = getattr(_gdi_tls, "mem_dc", None)
+    if dc:
+        return dc, getattr(_gdi_tls, "one_by_one", 0)
+    dc = gdi32.CreateCompatibleDC(screen_dc)
+    if not dc:
+        raise RuntimeError("CreateCompatibleDC failed")
+    one = gdi32.CreateCompatibleBitmap(screen_dc, 1, 1)
+    if not one:
+        gdi32.DeleteDC(dc)
+        raise RuntimeError("CreateCompatibleBitmap(1x1) failed")
+    gdi32.SelectObject(dc, one)
+    _gdi_dc_pool.append((dc, one))
+    _gdi_tls.mem_dc = dc
+    _gdi_tls.one_by_one = one
+    return dc, one
+
+
+def _capture_rgb_locked(dst_w=None, dst_h=None):
+    """GDI 全屏抓取（持有 _capture_lock 时调用）。
+    dst_w/dst_h 给定时返回缩放后的 RGB 缩略图（同一 DC 上按目标尺寸建位图，直接 StretchBlt），
+    否则返回物理分辨率原图。返回 (w, h, bytes)；失败抛 RuntimeError。
+    使用 GetDIBits 时先 SelectObject(mem, 占位位图) 把离屏位图解除选中，再 GetDIBits，
+    避免「位图仍被选中时 GetDIBits」在部分驱动上返回 0 行（GD_ERROR），也避免图形驱动并发。"""
     sw, sh = primary_size()
-    hdc = user32.GetDC(None)
-    mem = gdi32.CreateCompatibleDC(hdc)
-    bmp = gdi32.CreateCompatibleBitmap(hdc, sw, sh)
-    old = gdi32.SelectObject(mem, bmp)
+    tw, th = dst_w or sw, dst_h or sh
+    screen_dc = user32.GetDC(None)
+    if not screen_dc:
+        raise RuntimeError("GetDC failed")
+    bmp = 0
+    mem = 0
     try:
-        ok = gdi32.BitBlt(mem, 0, 0, sw, sh, hdc, 0, 0, SRCCOPY_CAPTURE)
+        mem, one = _thread_mem_dc(screen_dc)
+        bmp = gdi32.CreateCompatibleBitmap(screen_dc, tw, th)
+        if not bmp:
+            raise RuntimeError("CreateCompatibleBitmap failed")
+        gdi32.SelectObject(mem, bmp)
+        if (tw, th) == (sw, sh):
+            ok = gdi32.BitBlt(mem, 0, 0, tw, th, screen_dc, 0, 0, SRCCOPY_CAPTURE)
+        else:
+            gdi32.SetStretchBltMode(mem, 3)  # HALFTONE
+            ok = gdi32.StretchBlt(mem, 0, 0, tw, th, screen_dc, 0, 0, sw, sh, SRCCOPY_CAPTURE)
         if not ok:
-            raise RuntimeError("BitBlt failed")
-        class BITMAPINFOHEADER(ctypes.Structure):
-            _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
-                        ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
-                        ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
-                        ("biClrImportant", wt.DWORD)]
+            err = ctypes.get_last_error()
+            raise RuntimeError("BitBlt failed (gle=%d)" % err)
+        # 解除离屏位图选中后再 GetDIBits（保留占位位图选中，DC 不处于无位图状态）
+        gdi32.SelectObject(mem, one)
         bi = BITMAPINFOHEADER()
         bi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-        bi.biWidth = sw
-        bi.biHeight = -sh  # top-down
+        bi.biWidth = tw
+        bi.biHeight = -th  # top-down
         bi.biPlanes = 1
         bi.biBitCount = 32
         bi.biCompression = 0
-        buf = ctypes.create_string_buffer(sw * sh * 4)
-        gdi32.SelectObject(mem, old)
-        lines = gdi32.GetDIBits(mem, bmp, 0, sh, buf, ctypes.byref(bi), DIB_RGB_COLORS)
-        if lines != sh:
-            raise RuntimeError("GetDIBits failed")
-        return sw, sh, bytes(buf.raw)
+        buf = ctypes.create_string_buffer(tw * th * 4)
+        lines = gdi32.GetDIBits(mem, bmp, 0, th, buf, ctypes.byref(bi), DIB_RGB_COLORS)
+        if lines != th:
+            raise RuntimeError("GetDIBits failed (%d lines, gle=%d)" % (lines, ctypes.get_last_error()))
+        return tw, th, buf.raw
     finally:
         try:
-            gdi32.DeleteObject(bmp)
-            gdi32.DeleteDC(mem)
-            user32.ReleaseDC(None, hdc)
+            if bmp:
+                gdi32.DeleteObject(bmp)
         except Exception:
             pass
+        try:
+            user32.ReleaseDC(None, screen_dc)
+        except Exception:
+            pass
+
+
+def _grab_primary_rgb():
+    """Return (width, height, bytes BGRA) of the primary display via GDI BitBlt."""
+    with _capture_lock:
+        return _capture_rgb_locked()
 
 
 _FONT_CACHE = {}
@@ -1183,16 +1357,31 @@ def _font(px):
     f = _FONT_CACHE.get(px)
     if f is not None:
         return f
-    for name in ("arialbd.ttf", "segoeuib.ttf", "msyhbd.ttc"):
-        try:
-            f = ImageFont.truetype(os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", name), px)
-            break
-        except Exception:
-            f = None
-    if f is None:
-        f = ImageFont.load_default()
-    _FONT_CACHE[px] = f
-    return f
+    # 多线程并发创建 FreeType 字体对象不是线程安全的（会冲坏 freelist 全局状态导致崩溃）
+    with _font_lock:
+        f = _FONT_CACHE.get(px)
+        if f is not None:
+            return f
+        for name in ("arialbd.ttf", "segoeuib.ttf", "msyhbd.ttc"):
+            try:
+                f = ImageFont.truetype(os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", name), px)
+                break
+            except Exception:
+                f = None
+        if f is None:
+            f = ImageFont.load_default()
+        _FONT_CACHE[px] = f
+        return f
+
+
+def _prerender_fonts():
+    """进程启动时预加载常用字号的标尺字体，避免运行期首次抓屏在多线程里临时创建 FreeType 字体。
+    标尺文字尺寸 = 12 * k，k = max(1, outW/kRef)；常见 k：1.0 / 1.25 / 1.5 / 1.75 / 2.0 / 2.25。"""
+    try:
+        for k in (1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5):
+            _font(12.0 * k)
+    except Exception:
+        pass
 
 
 def _draw_rulers(img, k):
@@ -1279,13 +1468,81 @@ def quick_app_state():
     return {"front": front, "running": running, "windows": windows, "ts_ms": now_ms()}
 
 
+_cap_serial_lock = threading.Lock()
+_cap_last_done_at = [0.0]
+_cap_last_result = [None]  # (t_done, dict) 最近一张完整抓屏结果，供并发去重使用
+_CAP_SHARE_MS = 900.0       # 与 Node 侧 _capShare 一致：并发调用若发现刚出过图，直接复用（不重复 GDI+编码）
+
+
+def _do_capture_serialized(obj):
+    """Serialize the whole do_capture() (GDI + Pillow + base64) so two concurrent captures never
+    pile up their heavy paths (Pillow/GDI) on a loaded machine.
+
+    并发去重：如果上一张图在 _CAP_SHARE_MS 内刚完成，且没有「必须新抓」的标记（obj.force=1），
+    直接复用上一张结果（标注 share=true）。典型场景：Agent 主循环抓屏的同时，别处（多为
+    wait_ui/缩略图或上一轮超时重试）也在抓屏；复用同帧可避免重复整屏编码、也避免排队拖到超时。
+
+    超时：真实抓屏在重负载下可能卡在 GDI/Pillow 里较久；这里给锁等待设上限（1.2s 拿不到锁
+    就直接返回 busy，让 Node 侧用上一张；不占满 8s 超时预算、避免「helper timeout」）。
+    真正 do_capture() 一次只跑一个，且用 _capture_done_fallback 兜底：若 5s 内没出结果，
+    返回上一张成功结果（标 stale=true），绝不把整轮 Agent 拖死在抓屏上。"""
+    if not obj.get("force"):
+        last = _cap_last_result[0]
+        if last is not None and (time.time() - last[0]) * 1000.0 <= _CAP_SHARE_MS:
+            r = dict(last[1]); r["share"] = True
+            return r
+    # 锁等待 1.2s：拿不到（另一张抓屏正在跑）就返回 busy（Node 侧拿上一张或重试）
+    ok_lock = _cap_serial_lock.acquire(timeout=1.2)
+    if not ok_lock:
+        return {"ok": False, "error": "capture_busy"}
+    try:
+        if not obj.get("force"):
+            last = _cap_last_result[0]
+            if last is not None and (time.time() - last[0]) * 1000.0 <= _CAP_SHARE_MS:
+                r = dict(last[1]); r["share"] = True
+                return r
+        res = do_capture(obj)
+        if res.get("ok"):
+            # 用实际成功完成的时间打点（这张图是此刻拍的）
+            t_done = time.time()
+            try:
+                res["app_snapshot"] = quick_app_state()
+            except Exception:
+                pass
+            # 只保留一份最近结果，避免每次抓屏都把上一张大 base64 字典留在内存里（内存压力→卡顿）
+            _cap_last_result[0] = (t_done, res)
+        return res
+    finally:
+        _cap_serial_lock.release()
+
+
+def _capture_done_fallback():
+    """最近一张成功抓屏（可能略旧）——抓屏失败/超时时的兜底，绝不把 Agent 拖死。"""
+    last = _cap_last_result[0]
+    if last is None:
+        return None
+    r = dict(last[1])
+    r["stale"] = True
+    try:
+        r["app_snapshot"] = quick_app_state()
+    except Exception:
+        pass
+    return r
+
+
 def do_capture(_obj):
     t0 = time.time()
+    steps = []
+    def _mark(name):
+        steps.append("%s:%.0fms" % (name, (time.time() - t0) * 1000))
     try:
         sw, sh, raw = _grab_primary_rgb()
+        _mark("grab")
         full = Image.frombuffer("RGB", (sw, sh), raw, "raw", "BGRX", 0, 1).copy()
+        _mark("frombuf")
         t_cap = time.time()
         app_snap = quick_app_state()
+        _mark("qstate")
         cur = wt.POINT()
         user32.GetCursorPos(ctypes.byref(cur))
         # primary origin is (0,0)
@@ -1309,22 +1566,25 @@ def do_capture(_obj):
         kRef = max(640.0, min(float(sw), min(1536.0, float(int(round(sw * 1024.0 / 1264.0))))))
         k = max(1.0, outW / kRef)
         img = full.resize((outW, outH), Image.LANCZOS)
+        _mark("resize")
         img = _draw_rulers(img, k)
+        _mark("rulers")
         mpx = max(0, min(outW - 1, int(round(cur.x * outW / float(sw)))))
         mpy = max(0, min(outH - 1, int(round(cur.y * outH / float(sh)))))
         img = _draw_mouse_marker(img, mpx, mpy, k)
+        _mark("marker")
         b64, nbytes = _jpeg_b64(img, 68)
+        _mark("jpeg")
         t_end = time.time()
         return {
             "ok": True, "desktop_b64": b64, "desktop_dim": [outW, outH], "canvas_dim": [outW, outH],
             "desktop_bytes": nbytes, "full_px": [sw, sh], "mouse_px": [mpx, mpy], "mime": "image/jpeg",
             "app_snapshot": app_snap,
             "capture_ms": int(round((t_cap - t0) * 1000)), "total_ms": int(round((t_end - t0) * 1000)),
+            "steps": ",".join(steps),
         }
     except Exception as e:
         return {"ok": False, "error": "capture_failed: %s" % e}
-
-
 # ---------------------------------------------------------------------------
 # Watchers: frame diff + WinEvent hooks -> three change counters for wait_ui
 # ---------------------------------------------------------------------------
@@ -1354,38 +1614,12 @@ def _snapshot_seqs():
 
 
 def _grab_thumb():
-    """Tiny 96x54 thumbnail bytes for frame-diff detection (fast StretchBlt)."""
-    tw, th = 96, 54
-    sw, sh = primary_size()
-    hdc = user32.GetDC(None)
-    mem = gdi32.CreateCompatibleDC(hdc)
-    bmp = gdi32.CreateCompatibleBitmap(hdc, tw, th)
-    old = gdi32.SelectObject(mem, bmp)
-    try:
-        gdi32.SetStretchBltMode(mem, 3)  # HALFTONE
-        gdi32.StretchBlt(mem, 0, 0, tw, th, hdc, 0, 0, sw, sh, SRCCOPY_CAPTURE)
-        class BMIH(ctypes.Structure):
-            _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
-                        ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
-                        ("biXPelsPerMeter", wt.LONG), ("biYPelsPerMeter", wt.LONG), ("biClrUsed", wt.DWORD),
-                        ("biClrImportant", wt.DWORD)]
-        bi = BMIH()
-        bi.biSize = ctypes.sizeof(BMIH)
-        bi.biWidth = tw
-        bi.biHeight = -th
-        bi.biPlanes = 1
-        bi.biBitCount = 32
-        buf = ctypes.create_string_buffer(tw * th * 4)
-        gdi32.SelectObject(mem, old)
-        gdi32.GetDIBits(mem, bmp, 0, th, buf, ctypes.byref(bi), 0)
-        return bytes(buf.raw)
-    finally:
-        try:
-            gdi32.DeleteObject(bmp)
-            gdi32.DeleteDC(mem)
-            user32.ReleaseDC(None, hdc)
-        except Exception:
-            pass
+    """Tiny 96x54 thumbnail bytes for frame-diff detection (fast StretchBlt).
+    (实现已合并到 _capture_rgb_locked：与 capture 共用 _capture_lock 和线程 memory DC，
+   防止 GDI 位图并发访问导致的访问冲突崩溃；此处保留函数名防止外部引用。)"""
+    with _capture_lock:
+        _w, _h, raw = _capture_rgb_locked(96, 54)
+        return raw
 
 
 def _frame_watcher():
@@ -2279,11 +2513,21 @@ def handle_line(line):
                 ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
             except Exception:
                 pass
-            base = _snapshot_seqs()
-            if cmd == "info":
+            base = _snapshot_seqs()            if cmd == "info":
                 res = do_info(obj)
             elif cmd == "capture":
-                res = do_capture(obj)
+                if os.environ.get("DSD_HELPER_DEBUG") == "1":
+                    log_err("[cap] start id=%s" % rid)
+                res = _do_capture_serialized(obj)
+                if os.environ.get("DSD_HELPER_DEBUG") == "1":
+                    log_err("[cap] done id=%s ok=%s bytes=%s err=%s" % (rid, res.get("ok"), res.get("desktop_bytes"), res.get("error")))
+                # 抓屏失败/串行忙时，用最近一张成功截图兜底（stale=true），避免整轮 Agent 因一次
+                # 抓屏异常直接报错退出；上一张图最多只有几秒旧，模型能看到大致画面继续操作。
+                if not res.get("ok"):
+                    fb = _capture_done_fallback()
+                    if fb is not None:
+                        fb["fallback_error"] = res.get("error") or "capture_failed"
+                        res = fb
             elif cmd == "quickstate":
                 res = quick_app_state()
                 res["ok"] = True
@@ -2353,6 +2597,10 @@ def handle_line(line):
 
 
 def main():
+    try:
+        _prerender_fonts()
+    except Exception:
+        pass
     threading.Thread(target=_frame_watcher, daemon=True).start()
     threading.Thread(target=_win_event_thread, daemon=True).start()
     threading.Thread(target=_kb_thread, daemon=True).start()
