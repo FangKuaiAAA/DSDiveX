@@ -73,6 +73,24 @@ powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> d
 
 模型不打进安装目录，仍从 `%USERPROFILE%\Documents\DSDiveXMODLE\models\` 读取（或独立模型 zip + `DSD_VOICE_MODELS`）。
 
+### 独立模型包安装（`dist\DSDiveX-models-v0.1.0-windows-x64.zip`）
+
+模型包 zip **已自带顶层 `DSDiveXMODLE\` 文件夹**（`DSDiveXMODLE\models\qwen3-asr\*.gguf`、`DSDiveXMODLE\models\silero_vad.onnx`、`DSDiveXMODLE\README.txt` / `安装说明.txt`），
+直接解压到「文档」即可，不要解压到桌面、下载或程序目录再手工改名：
+
+```powershell
+# 1) 解压到「文档」（得到 %USERPROFILE%\Documents\DSDiveXMODLE\models\...）
+Expand-Archive -Path .\DSDiveX-models-v0.1.0-windows-x64.zip -DestinationPath "$env:USERPROFILE\Documents" -Force
+# 2) （可选）校验 SHA256，应等于随包的 .zip.sha256
+(Get-FileHash -Algorithm SHA256 .\DSDiveX-models-v0.1.0-windows-x64.zip).Hash.ToLower()
+# 3) 启动 DSDiveX.exe → 点「启动服务」，程序会自动检测并加载语音模型
+```
+
+- 解压后根目录应正好是 `Documents\DSDiveXMODLE\models\{qwen3-asr\*.gguf, silero_vad.onnx}`；如果多出一层（`Documents\DSDiveXMODLE\DSDiveXMODLE\...`），把里面那层挪出来。
+- 模型包与程序目录 `DSDiveX-win-x64\` 分开；`DSDiveX-win-x64` 内**不含**模型。
+- 没有模型也能启动：设置页「语音识别（ASR）」切到「云端 DeepSeek ASR」或「无语音模式（键入）」即可。
+- 想放到别处：设环境变量 `DSD_VOICE_MODELS` 指向新的 `models` 目录。
+
 ## 常用环境变量
 
 | 变量 | 作用 |
