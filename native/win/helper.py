@@ -2513,7 +2513,8 @@ def handle_line(line):
                 ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
             except Exception:
                 pass
-            base = _snapshot_seqs()            if cmd == "info":
+            base = _snapshot_seqs()
+            if cmd == "info":
                 res = do_info(obj)
             elif cmd == "capture":
                 if os.environ.get("DSD_HELPER_DEBUG") == "1":
