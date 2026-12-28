@@ -5,6 +5,7 @@
   <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/macOS-arm64-1f1f1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-orange?style=for-the-badge" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Windows-x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows">
   <img src="https://img.shields.io/badge/Electron-38-black?style=for-the-badge&logo=electron&logoColor=white" alt="Electron">
   <img src="https://img.shields.io/badge/LLM-DeepSeek-blueviolet?style=for-the-badge" alt="DeepSeek">
 </p>
@@ -55,9 +56,11 @@
  **利用 DeepSeek 的 LLM 调用关闭思考后响应极快的优势构建。**
 
 - 版本：`0.4.1`
-- 平台：macOS（Apple Silicon / arm64），Electron 38 + Swift 原生 helper + Python 语音 worker
-（暂时仅支持这些，只是暂时）
-- 诚实说明：此项目目前刚做出第四个版本，可能部分功能还未完善--我将继续优化速度，改善UI界面，适配Windows，多语言支持………更多的功能，我希望ta有将来的发展前景！
+- 平台：
+  - **macOS**：Apple Silicon（arm64），Electron 38 + Swift 原生 helper + Python 语音 worker（MLX）
+  - **Windows**：x64，Electron 38 + Python helper（Win32 / UIAutomation）+ Python 语音 worker（llama.cpp Vulkan）
+  - 两个平台共用同一套 Agent 核心、工具 DSL 与界面；Windows 版说明见 [README.win.md](README.win.md)，技术实现见 §17。
+- 诚实说明：此项目目前刚做出第四个版本，可能部分功能还未完善--我将继续优化速度，改善UI界面，多语言支持………更多的功能，我希望ta有将来的发展前景！
 - 欢迎大佬们加入\
 （现在支持键入使用和无语音模式,加了自定义模型API（需要自行写调用参数））
 
@@ -130,21 +133,21 @@
 ### `may_wait`：告诉接下来几轮“可能要等一下”。
   模型预计下一步可能要等加载或动画时，就单独写一行 `may_wait`。
   
-  常见于：刚启动或打开 App、刚访问网站 / 输入网址 / 点链接 / 搜索 / 刷新、刚打开文件或窗口、刚点了要加载内容的按钮或标签页、刚登录或提交表单、刚导出 / 保存 / 上传 / 同步、刚唤起聚焦搜索或命令面板、刚切换账号或工作区，或者任何预计画面会自己变化的时候。
+  常见于：刚启动或打开 App、刚访问网站 / 输入网址 / 点链接 / 搜索 / 刷新、刚打开文件或窗口、刚点了要加载内容的按钮或标签页、刚登录或提交表单、刚导出 / 保存 / 上传 / 同步、刚唤起搜索（macOS 聚焦 / Windows 搜索）或命令面板、刚切换账号或工作区，或者任何预计画面会自己变化的时候。
   程序记下这个标记后，接下来**最多两轮**会给模型带上提示：
   
   “上一步觉得下一步可能要等——但仍以实际画面为准：已经加载好就正常继续，还在加载就这一轮空着等”。如果这两轮里模型开始做任何实际动作，提醒马上结束；如果一直空等，两轮之后也会自动结束。
 
 ### 🎙️ 语音：本地识别 + 热词，说完就是指令
 
-- **全本地**：Silero VAD 切句 + **Qwen3-ASR-0.6B（MLX）** 识别，不上传音频、离线可用。
-- **热词加持**（`lib/hotwords.js`，上限 180 条）：本机已安装 App 名（每次启动重新扫描，**始终保留**）→ 开发者/网站词 → macOS 系统词 → 用户附加；大小写不敏感去重，拼成一句 context 塞进 ASR 的 system prompt——**App 名、专有名词基本不会认错**。
+- **全本地**：Silero VAD 切句 + **Qwen3-ASR-0.6B** 识别，不上传音频、离线可用。识别后端按平台：macOS 用 **MLX**（`qwen3mlx`），Windows 用 **llama.cpp Vulkan**（`qwen3vulkan`，GGUF 模型）。
+- **热词加持**（`lib/hotwords.js`，上限 180 条）：本机已安装 App 名（每次启动重新扫描，**始终保留**）→ 开发者/网站词 → 系统词（macOS 词表 / Windows 词表）→ 用户附加；大小写不敏感去重，拼成一句 context 塞进 ASR 的 system prompt——**App 名、专有名词基本不会认错**。
 - **2K 上下文预算**（`--max-context 2048`）：预算越小 prefill 越快、KV 缓存越小；裁剪顺序 **先保生成 → 再砍热词 → 最后裁音频尾部**，加载时用 2s 静音自校准（约 15 token + 13 token/秒）。**只作用于语音模型，主 LLM / Agent 上下文不受影响。**
 - **端点快且不丢字**：静音 300ms 即切句，640ms 预卷保句首、最后有效人声 + 360ms 保句尾，单段上限 15s。
-- **不积压、不爆内存**：每句转写后 `mx.clear_cache()` + `gc.collect()`（缓存上限 512MB）；识别队列积压 ≥2 句直接丢弃新句。
+- **不积压、不爆内存**：每句转写后清缓存 + `gc.collect()`（macOS 为 MLX 缓存清空并设 512MB 上限；Windows 为 llama-server KV 缓存，随请求自动管理）；识别队列积压 ≥2 句直接丢弃新句。
 - **零确认环节**：识别结果直接注入 Agent——空闲时作为新目标开跑，运行中作为**同优先级插话**（永不截断、最新意图优先）。
 
-（现在支持键入使用和无语音模式）\
+（现在支持键入使用和无语音模式）（Windows 的语音用 GGUF 模型 + Vulkan，详见 §17）\
 详见 [§8 语音链路](#8-语音链路) 与 [§14.4 语音侧的速度逻辑](#144-语音侧的速度逻辑)。
 
 ### 🆚 对标 OpenAI Skydive
@@ -155,11 +158,11 @@
 |---|---|---|
 | 模型 | DeepSeek（自带 API Key，端点可换） | GPT‑6.1 Terra（闭源，仅 ChatGPT 桌面端） |
 | 看到屏幕的方式 | **不送视频流**：每轮 2 张截图 + 文本上下文，静态前缀缓存命中 ~41% | **实时视频流**整桌面持续送模型，动作执行中也能看到画面 |
-| 语音 | 本地 Silero VAD + **Qwen3-ASR-0.6B（MLX）** 转文字再进 Agent；180 条热词、2K 上下文预算 | 语音直接以**音频 token 流**进模型，不经转写 |
+| 语音 | 本地 Silero VAD + **Qwen3-ASR-0.6B**（macOS MLX / Windows Vulkan）转文字再进 Agent；180 条热词、2K 上下文预算 | 语音直接以**音频 token 流**进模型，不经转写 |
 | 速度 | 实测：两次操作之间最快 **0.889s**、单轮模型决策最快 **0.353s**、TTFT 最快 **0.275s** | 官方称比旧版 Computer Use 快 **17×**（Default）/ **26×**（Fastest）；OSWorld 2.1 每任务约 **2 分钟**（旧版约 11 分钟） |
 | 停止 / 接管 | **双击 Esc** | 双击 Esc / 屏幕停止按钮 / 移动鼠标 |
 | 屏幕叠加 | 彩虹光边 + 屏幕标注 / HUD 浮层 | 屏幕叠加文字、绘图、标注 |
-| 额外能力 | AX 控件树直操（`press`/`set`/`focus eN`）、窗口关闭/最小化/铺满/排列、聚焦搜索、0–1000 归一化坐标 | 敏感操作（发消息、永久删除）暂停待人工审核 |
+| 额外能力 | 控件树直操（macOS AX / Windows UIA，`press`/`set`/`focus eN`）、窗口关闭/最小化/铺满/排列、系统搜索（聚焦 / Win+S）、0–1000 归一化坐标 | 敏感操作（发消息、永久删除）暂停待人工审核 |
 | 使用门槛 | 自带 API Key + 本地模型包即可跑，语音离线可用 | 需 ChatGPT Pro / Business Premium 订阅 |
 | 隐私 | 截图只发往你自己配置的 API 端点；运行日志只落本地 `runs/` | 官方称不保存屏幕图像与麦克风音频 |
 
@@ -170,12 +173,14 @@
 ## 1. 一句话运行逻辑
 
 ```
-麦克风 ──VAD切句──> 本地 Qwen3-ASR(MLX) ──文本──> Agent
-                                                  │
-      ┌───────────────────────────────────────────┘
+麦克风 ──VAD切句──> 本地 Qwen3-ASR（macOS: MLX / Windows: Vulkan llama.cpp） ──文本──> Agent
+                                                                                     │
+      ┌──────────────────────────────────────────────────────────────────────────────┘
       │  规划(可选,默认跳过) → 循环 { 截图+环境 → LLM 1~5 行工具 → 流式逐行立即执行 → 统一事件驱动等待 }
       ▼
- Swift helper（抓屏 / CGEvent 鼠标键盘 / AX 控件 / 窗口 / 聚焦） ──> 真实桌面
+ 原生 helper（抓屏 / 鼠标键盘 / 控件树 / 窗口 / 系统搜索） ──> 真实桌面
+   macOS: Swift helper（ScreenCaptureKit / CGEvent / AX / Spotlight）
+   Windows: Python helper（Win32 GDI / SendInput / UIAutomation / Win+S）
 ```
 
 模型**不接收视频流**，每轮只发「当前截图 + 上一次真正操作前的截图 + 文本上下文」，输出极简工具 DSL（每行一个工具），客户端解析后立刻执行。目标是**把单轮 LLM 往返时间压到最低**。
@@ -189,32 +194,36 @@
 | `main.js` | Electron 主进程：配置读写/迁移、窗口（指示窗/设置/权限）、托盘、IPC、语音启停、Agent 生命周期 |
 | `preload.js` | 渲染进程 ↔ 主进程的最小桥接（`contextIsolation`） |
 | `lib/agent.js` | **核心**：系统提示词、工具 DSL 解析与执行、截图上下文管理、（可选）规划/执行两段 LLM 调用、运行日志 |
-| `lib/native.js` | Swift helper 的长驻进程封装（id 多路复用可并发在途；Agent 每轮最多 5 个，随流式输出逐行立即发送、无额外间隔） |
+| `lib/native.js` | helper 的长驻进程封装（macOS 启 `native/helper`；Windows 启 `native/helper.exe` 或 Python 跑 `native/win/helper.py`；id 多路复用可并发在途；Agent 每轮最多 5 个，随流式输出逐行立即发送、无额外间隔） |
+| `lib/platform.js` | **平台适配层**：helper 启动命令、本地 ASR 引擎（macOS `qwen3mlx` / Windows `qwen3vulkan`）、llama-server 定位、自窗口排除名单、覆盖层边界/置顶、TCC ↔ `ms-settings`、Python 运行时与模型包命名 |
 | `lib/voice.js` | Python 语音 worker 的进程管理 + 事件转发 + 云端 ASR 上传 |
-| `lib/hotwords.js` | 热词上下文组装（内置 `访达 / Finder` 置顶 + 本机 App 名 + 开发者词 + 系统词 + 用户附加，上限 180） |
+| `lib/hotwords.js` | 热词上下文组装（内置 App 词置顶 + 本机 App 名 + 开发者词 + 系统词 + 用户附加，上限 180；系统词/内置词按平台取 macOS 或 Windows 词表） |
 | `lib/glowWindow.js` | 全屏彩虹光边（点击穿透、屏幕变化防抖重建、启动提示音；`stop()` 关闭并重置入场动画，下次启动重播） |
 | `lib/annotationWindow.js` | 全屏透明标注/HUD 浮层（同样点击穿透，且被截图排除） |
-| `native/helper.swift` | **原生能力**：ScreenCaptureKit 抓屏、CGEvent 注入、AXUIElement 控件树/动作、NSWorkspace、窗口排列、Spotlight、控制中心、双击 Esc 监听、事件驱动等待 |
-| `voice/voice_worker.py` | 麦克风采集 + Silero VAD 状态机 + 本地 Qwen3-ASR（MLX）/ 云端分段 |
+| `native/helper.swift` | **macOS 原生能力**：ScreenCaptureKit 抓屏、CGEvent 注入、AXUIElement 控件树/动作、NSWorkspace、窗口排列、Spotlight、控制中心、双击 Esc 监听、事件驱动等待 |
+| `native/win/helper.py` | **Windows helper**：GDI 抓屏、SendInput、UIAutomation、Win32 窗口、Win+S 搜索、Win+A 快速设置、低级键盘钩子双击 Esc、事件驱动等待（协议与 macOS helper 一致，见 `docs/helper-protocol.md`） |
+| `voice/voice_worker.py` | 麦克风采集 + Silero VAD 状态机 + 本地 Qwen3-ASR（`qwen3mlx` MLX / `qwen3vulkan` llama-server）/ 云端分段 |
 | `src/*.html` | 指示窗、设置页/主控制窗、权限引导、彩虹光边、标注浮层 |
-| `assets/icons/` | 应用图标、`tray-arrowTemplate.png` / `@2x` 菜单栏四向箭头模板图、圆形 Logo |
+| `assets/icons/` | 应用图标（`app.ico` 给 Windows exe）、`tray-arrowTemplate.png` / `@2x` 菜单栏四向箭头模板图（macOS）、`tray-win.png` 托盘图标（Windows）、圆形 Logo |
 | `test/agent-batch.test.js` | 离线单测：解析/流式队列/失败即停（`node --test`） |
-| `docs/SYSTEM_PROMPT.md` / `docs/WINDOWS-PORT.md` | 完整系统提示词快照 / Windows 适配准备文档 |
-| `scripts/package_mac.sh` | 打包 `dist/DSDiveX.app`（内嵌 Python 运行时，**不含模型**） |
-| `scripts/package_models_mac.sh` | 打包独立模型包 `dist/DSDiveX-models-v0.1.0-macos-arm64.zip` |
+| `docs/SYSTEM_PROMPT.md` / `docs/SYSTEM_PROMPT_WIN.md` | 完整系统提示词快照（macOS / Windows） |
+| `docs/WINDOWS-PORT.md` / `docs/helper-protocol.md` | Windows 移植文档 / helper JSON 行协议（25 个命令的请求与响应） |
+| `scripts/package_mac.sh` / `scripts/package_models_mac.sh` | macOS 打包 `dist/DSDiveX.app` / 模型包 `DSDiveX-models-v0.1.0-macos-arm64.zip` |
+| `scripts/package_win.ps1` / `scripts/package_models_win.ps1` / `scripts/get_models_win.ps1` | Windows 打包 `dist\DSDiveX-win-x64\DSDiveX.exe` / 模型包 `DSDiveX-models-v0.1.0-windows-x64.zip` / 下载 GGUF 模型 |
+| `requirements-win.txt` | Windows Python 依赖（numpy / pillow / onnxruntime / sounddevice / comtypes） |
 
 ---
 
 ## 3. 启动流程
 
-1. **读设置**：从 `~/Library/Application Support/dsdivex-mac/config.json` 读取你的配置，并自动把旧版本的默认值换成新的（比如最大步数、截图延迟等）。
-2. **先只打开主窗口**：这时还没有彩虹光边，也没有顶部小条，语音模型和 AI 都还没开始加载；只会检查本地语音模型在不在，并在界面上提醒你。
-3. 点主窗口右上角的 **「启动服务」**（菜单栏四向箭头的菜单里也有）之后才会：
-   - 启动负责截图和鼠标键盘操作的原生小助手；
+1. **读设置**：从用户数据目录的 `config.json` 读取你的配置（macOS：`~/Library/Application Support/dsdivex-mac/`；Windows：Electron `userData` 目录），并自动把旧版本的默认值换成新的（比如最大步数、截图延迟、另一平台的语音引擎名）。
+2. **先只打开主窗口**：这时还没有彩虹光边，也没有顶部小条，语音模型和 AI 都还没开始加载；只会检查本地语音模型在不在，并在界面上提醒你（macOS 查 MLX 模型；Windows 查 GGUF 主模型 + mmproj + `silero_vad.onnx` + `llama-server.exe`）。
+3. 点主窗口右上角的 **「启动服务」**（macOS 菜单栏四向箭头 / Windows 托盘图标的菜单里也有）之后才会：
+   - 启动负责截图和鼠标键盘操作的原生小助手（macOS Swift helper / Windows Python helper）；
    - 准备好 AI 的大脑；
-   - 亮起全屏彩虹光边（入场动画和提示音跟以前一样）；
+   - 亮起全屏彩虹光边（入场动画和提示音：macOS `afplay` 播 m4a，Windows PowerShell `SoundPlayer` 播 wav）；
    - 在屏幕顶部显示状态小条；
-   - 第一次启动时申请需要的权限（屏幕录制、辅助功能、输入监控、麦克风），缺哪个才弹引导窗口，不耽误启动；
+   - 第一次启动时申请需要的权限（macOS 四项 TCC：屏幕录制、辅助功能、输入监控、麦克风；Windows 只有麦克风，其余由 helper 直接调用 Win32 API），缺哪个才弹引导窗口，不耽误启动；
    - 开始加载语音识别：先申请麦克风权限；启动提示音还没放完时先不打开麦克风，免得把提示音当成你在说话；同时重新扫描你电脑上装了哪些 App，更新语音热词。
 4. 点 **「停止服务」**：语音识别和 AI 都停下，屏幕标注清掉，彩虹光边和顶部小条一起关闭（只留下主窗口）。下次再点启动，入场动画和提示音会重新播放。
 
@@ -256,7 +265,7 @@
   ```
 
 - **`may_wait`：告诉接下来几轮“可能要等一下”。**
-  模型预计下一步可能要等加载或动画时，就单独写一行 `may_wait`（写 `maybe_wait` 或中文“可能需要等待”也认）。常见于：刚启动或打开 App、刚访问网站 / 输入网址 / 点链接 / 搜索 / 刷新、刚打开文件或窗口、刚点了要加载内容的按钮或标签页、刚登录或提交表单、刚导出 / 保存 / 上传 / 同步、刚唤起聚焦搜索或命令面板、刚切换账号或工作区，或者任何预计画面会自己变化的时候。
+  模型预计下一步可能要等加载或动画时，就单独写一行 `may_wait`（写 `maybe_wait` 或中文“可能需要等待”也认）。常见于：刚启动或打开 App、刚访问网站 / 输入网址 / 点链接 / 搜索 / 刷新、刚打开文件或窗口、刚点了要加载内容的按钮或标签页、刚登录或提交表单、刚导出 / 保存 / 上传 / 同步、刚唤起系统搜索（macOS 聚焦 / Windows Win+S）或命令面板、刚切换账号或工作区，或者任何预计画面会自己变化的时候。
   程序记下这个标记后，接下来**最多两轮**会给模型带上提示：“上一步觉得下一步可能要等——但仍以实际画面为准：已经加载好就正常继续，还在加载就这一轮空着等”。如果这两轮里模型开始做任何实际动作，提醒马上结束；如果一直空等，两轮之后也会自动结束。每次新任务重新开始计算。程序日志里记作 `may_wait_prev / may_wait_out / may_wait_ttl`。
 
   例子：
@@ -278,22 +287,23 @@
 
 ### 4.5 每次 Run 的日志
 
-写 `~/Library/Application Support/dsdivex-mac/runs/run-<时间戳>.json`，含 meta、plan_call、每步的 request_text / raw_output / usage / ttft / 工具与结果、最终消息与历史。
+写在用户数据目录的 `runs/run-<时间戳>.json`（macOS：`~/Library/Application Support/dsdivex-mac/runs/`；Windows：`%APPDATA%\<应用名>\runs\`），含 meta、plan_call、每步的 request_text / raw_output / usage / ttft / 工具与结果、最终消息与历史。
 
 ---
 
 ## 5. 截图与坐标
 
-`native/helper.swift` 的 `doCapture()`：
+macOS `native/helper.swift` 的 `doCapture()`，Windows 对应 `native/win/helper.py` 的同名实现：
 
 - 用 **ScreenCaptureKit**（`SCScreenshotManager`）抓主显示器；**排除本应用自己的所有窗口**（光边、指示窗、标注、HUD），只保留标题含「设置」的设置窗口。
+  - Windows：GDI `BitBlt` 抓整屏；覆盖层窗口用 `setContentProtection(true)`（`WDA_EXCLUDEFROMCAPTURE`，Win10 2004+）从抓屏中排除；覆盖层每屏比显示器缩 1px 以免被系统当成全屏置顶窗口（见 §17）。
 - **缩放**：按「1264 宽窗口 → 1152px」为基准等比缩放，上限 1920 宽（本机约 1558×1013）。**始终是缩小后的图，不是原图**。
-- **刻度尺**：左/上边缘画 0–1000 归一化刻度（白字白短线 + 半透明灰底），字号线宽随分辨率等比放大。
+- **刻度尺**：macOS 画在左/上边缘，Windows 画在左/下边缘；0–1000 归一化刻度（白字白短线 + 半透明灰底），字号线宽随分辨率等比放大。
 - **鼠标指示**：画一个**放大 3 倍的白色箭头指针**（黑描边 + 投影），**尖端精确落在鼠标位置**（已做描边外扩补偿，实测误差 ≤1px）。不使用圆环/准星。
 - 编码 JPEG q=0.68；返回 base64 + `desktop_dim` / `full_px` / `mouse_px` / `app_snapshot` / 耗时。
 - `DSD_CAPTURE_RAW=1` 时改为原图无损 PNG、无刻度无指针（诊断用）。
 
-**坐标约定**：模型一律输出 **0–1000 归一化坐标**（千分比，x 左→右、y 上→下）。`parseMouseAction()` 把它映射到 Electron 主显示器的逻辑点（`deskW × deskH`），再交给 helper 用 CGEvent 注入。
+**坐标约定**：模型一律输出 **0–1000 归一化坐标**（千分比，x 左→右、y 上→下）。`parseMouseAction()` 把它映射到 Electron 主显示器的逻辑点（`deskW × deskH`），再交给 helper 用 CGEvent 注入；Windows helper 用物理像素（Per-Monitor DPI aware），`geo()` 按 `display.bounds × scaleFactor` 换算后走 `SendInput`。
 
 ---
 
@@ -302,30 +312,30 @@
 | 工具 | 说明 |
 |---|---|
 | `c X Y` | 左键点击 |
-| `dc X Y` | 左键双击（打开聚焦搜到的文件/文件夹、双击标题栏全屏） |
+| `dc X Y` | 左键双击（打开搜到的文件/文件夹、双击标题栏全屏/最大化） |
 | `r X Y` | 右键 |
 | `d X1 Y1 X2 Y2` | 拖拽 |
 | `s X Y down\|up N` | 滚轮（N 上限 10） |
-| `key enter\|esc\|tab\|space\|delete\|up\|down\|left\|right\|cmd+a\|cmd+c\|cmd+v\|cmd+w\|cmd+s…` | 按键 |
+| `key enter\|esc\|tab\|space\|delete\|up\|down\|left\|right\|cmd+a\|ctrl+a\|cmd+c\|ctrl+c\|cmd+w\|ctrl+w…` | 按键；修饰键写作 `cmd` 或 `ctrl`（macOS 习惯写 `cmd`，Windows 写 `ctrl`） |
 | `type "文字"` | 键盘输入（粘贴文本） |
-| `press eN` / `set eN "文字"` / `focus eN` | AX 控件树操作（ref 来自控件树） |
-| `open <App名>` | **打开或切到 App**（未运行→启动并到前台；已运行→切到前台并恢复窗口；**已运行但没有任何窗口时自动新建一个窗口**（Cmd+N 兜底）；`dock activate <App>` 仍兼容解析为 `open`） |
-| `dock list` / `dock quit <App>` | 列出 Dock / 菜单栏 App / 退出 App |
+| `press eN` / `set eN "文字"` / `focus eN` | 控件树操作（macOS AX / Windows UIA；ref 来自控件树） |
+| `open <App名>` | **打开或切到 App**（未运行→启动并到前台；已运行→切到前台并恢复窗口；**已运行但没有任何窗口时自动新建一个窗口**（macOS `Cmd+N` / Windows `Ctrl+N` 兜底）；`dock activate <App>` 仍兼容解析为 `open`） |
+| `dock list` / `dock quit <App>` | 列出运行中的 App / 退出 App（macOS 为 Dock 与菜单栏 App；Windows 为任务栏/运行中 App） |
 | `win list` / `win focus` / `win move <wid> X Y` / `win resize <wid> W H` | 窗口查询与调整 |
-| `win close <wid\|App>` | 关闭窗口（优先 AX 关闭按钮，兜底 `cmd+w`） |
+| `win close <wid\|App>` | 关闭窗口（macOS 优先 AX 关闭按钮，兜底 `cmd+w`；Windows 发 `WM_CLOSE`，兜底 `SC_CLOSE`） |
 | `win minimize <wid\|App>` / `win restore <App>` | 最小化 / 恢复 |
-| `win fill <wid\|App>`（别名 `maximize`） | **铺满屏幕可见区域**（macOS 没有真正最大化，不进全屏空间） |
+| `win fill <wid\|App>`（别名 `maximize`） | **铺满屏幕可见区域**（macOS 没有真正最大化，不进全屏空间；Windows 即最大化到工作区） |
 | `win tile <wid\|App> left\|right\|top\|bottom\|full\|tl\|tr\|bl\|br` | 排列到半屏/四角 |
-| `win arrange <AppA> <AppB> [topbottom]` | 两窗并排（默认左一个右一个；顺序执行避免抢 AX） |
-| `spotlight ["搜索词"]` | 打开聚焦并**直接写入搜索框**（AX 写值，不走剪贴板、**绝不回车**） |
-| `control_center [open\|close]` | 打开/关闭控制中心 |
-| `hotkey <修饰键>+<字母>` | 快捷键：1–2 个修饰键（`cmd`/`ctrl`/`alt`/`shift`）+ 单个字母，如 `hotkey cmd+shift+s`；**优先使用快捷键** |
-| `finder <路径>` | 在访达中打开路径（目录 → 访达窗口；文件 → 定位并选中；支持 `~` 与绝对路径），如 `finder ~/Desktop` |
+| `win arrange <AppA> <AppB> [topbottom]` | 两窗并排（默认左一个右一个；顺序执行避免抢焦点） |
+| `spotlight ["搜索词"]` | 打开系统搜索并**直接写入搜索框**（macOS 聚焦：AX 写值；Windows：Win+S 后键盘输入；均不走剪贴板、**绝不回车**） |
+| `control_center [open\|close]` | 打开/关闭控制中心（macOS）或操作中心/快速设置（Windows，Win+A） |
+| `hotkey <修饰键>+<字母>` | 快捷键：1–2 个修饰键（`cmd`/`ctrl`/`alt`/`shift`）+ 单个字母，如 `hotkey cmd+shift+s`（Windows 写 `hotkey ctrl+shift+s`）；**优先使用快捷键** |
+| `finder <路径>` | 在文件管理器中打开路径（目录 → 窗口；文件 → 定位并选中；支持 `~` 与绝对路径），如 `finder ~/Desktop`；macOS 用访达，Windows 用文件资源管理器 |
 | `annotate X Y "≤9字"` / `hud "≤9字"` | 屏幕标注 / 短暂提示（**少于 10 个字**，提示用户必须用它，不输出文字） |
 | `maybe_done` / `may_wait` | 可选标记行（不算工具、不占 5 个名额）：分别表示「本次操作后可能已完成」「下一步可能要等待」，见 §4.3 |
 | `done 结语` / `fail 原因` | 结束（必须单独一行且放最后；结语/原因**少于 10 个字**） |
 
-> 说明：`open` 同时负责打开和切换 App——没运行就启动，已经在后台就切到前台，窗口被最小化就还原，一个窗口都没有时自动新建一个。`hotkey` 负责组合快捷键，`finder` 负责在访达中打开文件夹或选中文件，右键用 `r`，中英文写法（如 `右键`、`right click`、`rc`）都认。
+> 说明：`open` 同时负责打开和切换 App——没运行就启动，已经在后台就切到前台，窗口被最小化就还原，一个窗口都没有时自动新建一个。`hotkey` 负责组合快捷键，`finder` 负责在访达（macOS）/ 文件资源管理器（Windows）中打开位置或选中文件，右键用 `r`，中英文写法（如 `右键`、`right click`、`rc`）都认。工具名与 DSL 两个平台完全一致，只是底层系统概念不同（Dock ↔ 任务栏、聚焦 ↔ Win+S、控制中心 ↔ 操作中心）。
 
 ### 事件驱动等待
 
@@ -339,7 +349,8 @@
 
 ## 7. 系统提示词里教了模型什么（`execRules()`）
 
-> 这段“说明书”大约 8848 个字，每一轮都一模一样（所以能被缓存）。完整内容见 `docs/SYSTEM_PROMPT.md`。
+> 这段“说明书”大约 8848 个字（Windows 版约 9033 字），每一轮都一模一样（所以能被缓存）。完整内容见 `docs/SYSTEM_PROMPT.md`（macOS）与 `docs/SYSTEM_PROMPT_WIN.md`（Windows）。
+> **本节以 macOS 版为例**；Windows 版结构相同，只是把系统概念换成 Windows（右上角最小化/最大化/关闭按钮、`ctrl+…` 快捷键、资源管理器、Microsoft Edge、Win+S 搜索、Win+A 操作中心、`C:\Users\…` 路径、`win fill` = 最大化等），完整差异见 §17.4。
 
 - **先告诉它是谁**：你是 DSDiveX，靠输出简短命令替用户操作 macOS。每写完一行，这行就立刻执行；只按顺序输出命令，不写解释、不写序号、不写 Markdown。
 - **只说命令，不聊天**：只输出 1–5 行动作，或最后单独一行 `done`/`fail`；不要写给人看的文字，要提示用户只能用屏幕标注（`annotate`/`hud`）；标注和结语都少于 10 个字；立刻从最有用的那一步开始，速度很重要；用户说什么语言就用什么语言。
@@ -369,6 +380,8 @@
 
 ### 8.1 采集与切句（`voice/voice_worker.py`）
 
+> 采集与切句两个平台共用同一份 worker；Windows 侧额外把管道输出强制为 UTF-8（`PYTHONIOENCODING=utf-8` / `PYTHONUTF8=1`），避免中文识别结果乱码。
+
 `sounddevice` 16k 单声道 → Silero VAD v5（onnxruntime，512 帧/块）状态机：
 
 - 触发：连续 2 帧 `prob ≥ 0.68` 且 RMS 过能量门（自适应噪声底 ×2.2，下限 0.008）；
@@ -382,17 +395,21 @@
 
 | 模式 | 说明 |
 |---|---|
-| `qwen3mlx`（默认） | 本地 **Qwen3-ASR-0.6B（MLX）**，`~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16` |
+| `qwen3mlx`（macOS 默认） | 本地 **Qwen3-ASR-0.6B（MLX）**，`~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16` |
+| `qwen3vulkan`（Windows 默认） | 本地 **Qwen3-ASR-0.6B GGUF**，经 llama.cpp `llama-server.exe`（Vulkan）转写，`%USERPROFILE%\Documents\DSDiveXMODLE\models\qwen3-asr\`（主模型 + `mmproj-*.gguf`）；`silero_vad.onnx` 两边通用 |
 | `deepseek` | 云端 `POST /v1/tools/asr`（multipart `file`，16-bit PCM WAV） |
+| `none` | 无语音模式（键入使用，实验性）：不加载语音模型，直接从主窗口概览页输入框键入指令 |
+
+> 模型包不通用：macOS 模型包的 `Qwen3-ASR-0.6B-bf16`（MLX safetensors）在 Windows 不能用，Windows 须用 GGUF（`DSDiveX-models-v0.1.0-windows-x64.zip`）。
 
 **上下文预算 2k**（`--max-context`，默认 2048，可用 `DSD_VOICE_MAX_CONTEXT` 覆盖，下限 512）：
 `fit_budget()` 把「固定系统提示 + 热词 + 音频 token + 生成 token」压进预算，顺序为 **先保生成 → 再砍热词（尾部截断并重新编码校验）→ 最后裁音频尾部**。加载时用 2s 静音**自校准**固定开销与每秒音频 token 数（实测约 15 token + 13 token/秒）。
 
-**内存控制**：每次转写后 `mx.clear_cache()` + `gc.collect()`，并设 `mx.set_cache_limit(512MB)`——否则 MLX 缓冲区缓存会随句子长度不同一路涨到数 GB。识别队列积压 ≥2 句时丢弃新句（发 `dropped` 事件）。
+**内存控制**：macOS 每次转写后 `mx.clear_cache()` + `gc.collect()`，并设 `mx.set_cache_limit(512MB)`——否则 MLX 缓冲区缓存会随句子长度不同一路涨到数 GB；Windows 的 llama-server 自己管理 KV 缓存，每句只 `gc.collect()`。识别队列积压 ≥2 句时丢弃新句（发 `dropped` 事件）。
 
 ### 8.3 热词（`lib/hotwords.js`）
 
-优先级：**内置 `访达 / Finder`（置顶、永不被截断）** → 本机已安装 App 名（每次启动重新扫描，含 Finder）→ 开发者/网站词 → macOS 系统词 → 用户附加；大小写不敏感去重、清洗分隔符，**上限 180 条**（超出时从最低优先级截断，App 名始终保留）。拼成一句 context 放进 ASR 的 system prompt。
+优先级：**内置 App 词（置顶、永不被截断；macOS `访达 / Finder`，Windows `文件资源管理器 / 记事本 / 计算器 / 设置 / Microsoft Edge`）** → 本机已安装 App 名（每次启动重新扫描）→ 开发者/网站词 → 系统词（macOS 或 Windows 词表，随平台切换）→ 用户附加；大小写不敏感去重、清洗分隔符，**上限 180 条**（超出时从最低优先级截断，App 名始终保留）。拼成一句 context 放进 ASR 的 system prompt。
 
 ### 8.4 语音 → 指令
 
@@ -401,18 +418,19 @@ worker 发 `final` → `VoiceService.onFinal` → `agent.submitUserInput()`：
 - Agent **空闲** → 作为新目标启动一次 Run；
 - Agent **运行中** → 作为**同优先级插话**注入（`userMessages` 永不截断，最新意图优先）；
 - 识别文本同时显示在顶部小条的**蓝色对话气泡**里；任务完成时 AI 的最终回答会**原地替换**掉它并变成绿色。
+- 主窗口概览页的**键入对话**走同一条 `submitUserInput` 路径（空闲开新任务 / 运行中作同优先级插话），气泡同样显示蓝色文字。
 
 ---
 
 ## 9. 界面
 
-- **主窗口（设置 / 控制台）**：像 macOS 系统设置一样，左边是分类菜单，右边是当前页面。
+- **主窗口（设置 / 控制台）**：左边是分类菜单，右边是当前页面（macOS 版像 macOS 系统设置；Windows 版同一套界面，关于页的平台/运行栈与语音引擎选项按系统自动切换）。
   - 左边分类：服务（概览）/ 配置（模型与端点、语音与热词、任务与运行）/ 查看（请求调用、系统权限、运行日志）/ 其他（关于）。服务运行时“概览”旁边会亮一个小绿点。
   - 右上角一直固定显示：现在的状态（服务未启动 / 正在启动… / 服务运行中）和 **「启动服务 / 停止服务」** 按钮，切到哪个分类都看得到。
   - 概览页：一张大卡片显示服务状态，下面能看到当前的关键设置和使用提示。
   - 底部只有右侧一个 **「保存设置」** 按钮（保存后会短暂显示“已保存”）。
   - **关于页**：中间是放大的软件图标、名字、版本号，以及开发者、平台、所用技术和开源许可证。
-- **启动和停止**：刚打开软件只有主窗口；点「启动服务」才会出现彩虹光边和顶部小条，并且开始加载语音和 AI；点「停止服务」全部关闭，只留下主窗口。屏幕菜单栏的图标是四向箭头，点一下打开主窗口；右键菜单也能启动/停止服务、检查权限、退出。
+- **启动和停止**：刚打开软件只有主窗口；点「启动服务」才会出现彩虹光边和顶部小条，并且开始加载语音和 AI；点「停止服务」全部关闭，只留下主窗口。macOS 屏幕菜单栏的图标是四向箭头，点一下打开主窗口；Windows 是通知区的彩色托盘图标；右键菜单都能启动/停止服务、检查权限、退出（Windows 有单实例锁，重复启动只会唤起已有窗口）。
 - **屏幕顶部的小条**（点不到、不挡鼠标，始终显示在最上层，按内容多少自动变高）：从上到下只有三部分：
   1. 一个圆形的软件 Logo（72 像素，样子没变）；
   2. 一条长条的状态栏：左边未输入时是一个小圆点（待机灰、运行蓝、规划/重置橙、完成绿、出错红），你说话时会变成跟着声音跳动的 5 根波形；中间写着现在的状态（正在监听、正在聆听…、转写中…、运行中…）；右边是第几步 / 总共几步。**只有 AI 正在操作电脑时，状态栏四周才会浮现五层淡淡的彩虹光边，慢慢流动变色，操作结束后就淡出。**
@@ -420,7 +438,7 @@ worker 发 `final` → `VoiceService.onFinal` → `agent.submitUserInput()`：
   （以前那些单独的语音卡片、提示气泡、完成提示小条都已经去掉了；小窗口加宽只是为了放得下光边。）
 - **全屏彩虹光边**：围绕整个屏幕，鼠标点到它不会误触，也不会抢走当前应用；多显示器切换或分辨率变化时不会闪；开始服务时会重新播放入场动画和提示音。
 - **屏幕标注 / 短暂提示**：全屏透明且不挡鼠标，AI 用它来在你屏幕上指出位置或显示一句话；截图时不会把标注拍进去。
-- **权限引导页**：列出屏幕录制、辅助功能、输入监控、麦克风四项，第一次点“启动服务”时一起申请；缺了某项才会弹出，而且不耽误启动；如果检测程序本身出了问题，会显示“检测失败”和原因，不会再误说“未授权”。
+- **权限引导页**：macOS 列出屏幕录制、辅助功能、输入监控、麦克风四项，第一次点“启动服务”时一起申请；Windows 只有麦克风需要授权（抓屏、键鼠与全局按键由 helper 直接调用 Win32 API，无需 TCC，另提示 UIPI）；缺了某项才会弹出，而且不耽误启动；如果检测程序本身出了问题，会显示“检测失败”和原因，不会再误说“未授权”。
 
 ---
 
@@ -437,7 +455,8 @@ worker 发 `final` → `VoiceService.onFinal` → `agent.submitUserInput()`：
 | `planEnabled` | `false` | 是否在每轮执行前做一次独立规划调用（默认跳过） |
 | `temperature` | 0 | |
 | `voiceEnabled` | true | |
-| `asrProvider` | `qwen3mlx` | 或 `deepseek` |
+| `asrProvider` | `qwen3mlx`（macOS）/ `qwen3vulkan`（Windows） | 或 `deepseek`（云端）、`none`（无语音模式，键入使用） |
+| `customParams` | `''` | 自定义调用参数（JSON 对象文本，合并进每次模型请求；实验性） |
 | `asrBaseUrl` / `asrApiKey` | `''` | 留空沿用主配置（仅云端） |
 | `hotwordsEnabled` / `hotwordsIncludeApps` / `hotwordsExtra` | true / true / `''` | 热词 |
 | `permsOnboarded` | false | 首次权限引导标记 |
@@ -448,6 +467,8 @@ worker 发 `final` → `VoiceService.onFinal` → `agent.submitUserInput()`：
 ---
 
 ## 11. 权限
+
+**macOS（TCC）**
 
 | 权限 | 用途 |
 |---|---|
@@ -460,9 +481,18 @@ worker 发 `final` → `VoiceService.onFinal` → `agent.submitUserInput()`：
 - 如果检测权限的程序没正常启动，权限页会直接显示「检测失败」和原因，不再误显示「未授权」。
 - 语音热词里始终包含「访达 / Finder」，并排在最前面，不会被 180 条上限截掉。
 
+**Windows**
+
+- **无需** macOS 的屏幕录制 / 辅助功能 / 输入监控授权：抓屏（GDI `BitBlt`）、键鼠（`SendInput`）、控件树（UIAutomation）、全局双击 Esc（低级键盘钩子）都由内置 Python helper 直接调用 Win32 API。
+- 只有 **麦克风** 受系统「设置 → 隐私和安全性 → 麦克风」控制；不用语音时可选「无语音模式（键入）」或云端 ASR。
+- **UIPI**：目标窗口若以管理员身份运行（如任务管理器、部分安装器），普通权限的 DSDiveX 无法操控，需要同样以管理员身份启动 DSDiveX。
+- 覆盖层（指示窗/光边/标注）用 `setContentProtection(true)`（`WDA_EXCLUDEFROMCAPTURE`，Win10 2004+）从抓屏中排除；旧系统或远程桌面下可能退化为拍到覆盖层，见 §17.6。
+
 ---
 
-## 12. 构建与分发
+## 12. 构建与分发（macOS）
+
+> Windows 的构建、打包与模型包见 §17.7。
 
 ```bash
 cd mac
@@ -505,14 +535,17 @@ App 为 **ad-hoc 签名**（`com.dsdivex.mac`，带 identifier 的 designated re
 | `DSD_SAVE_IMAGES` | 每步截图存到 `runs/debug/` |
 | `DSD_AUTOSTART` / `DSD_TEST_INTERJECT` / `DSD_EXIT_AFTER` | 自动化冒烟测试 |
 | `DSD_DIAG` / `DSD_SHOW_PERMS` | 权限与窗口诊断 |
+| `DSD_START_ONLY` | 自动化钩子：`DSD_AUTOSTART` 时只启动服务、不自动 `agent.run()` |
+| `DSD_LLAMA_SERVER` / `DSD_HELPER_PYTHON` / `DSD_VOICE_MODELS` | Windows：指定 llama-server / helper 的 Python / 模型目录（见 §17） |
+| `DSD_VK_SAFE` | Windows：强制对 Vulkan 关闭 coopmat / integer-dot 扩展 |
 
-Python 运行时查找顺序：`DSD_VOICE_PYTHON` → 打包内嵌 `Contents/Resources/python` → `mac/.venv` → 系统 Python。
+**Python 运行时查找顺序**：`DSD_VOICE_PYTHON` → 打包内嵌 Python（macOS `Contents/Resources/python/bin/python3.12`；Windows `resources\python\python.exe`）→ `.venv`（macOS `bin/python`；Windows `Scripts\python.exe`）→ 系统 Python。Windows 的 helper 用 `DSD_HELPER_PYTHON` 或同一套候选。
 
 ---
 
 ## 14. 实测速度（当前最快数据）
 
-**样本**：最近一次软件启动的 5 次 Run、共 **50 轮**请求（`run-2026-12-20T20-23-12` ~ `run-2026-12-20T20-25-38`，桌面 1710×1112、截图 1024×640、`settleMs=100`）。
+**样本**：最近一次软件启动的 5 次 Run、共 **50 轮**请求（`run-2026-12-20T20-23-12` ~ `run-2026-12-20T20-25-38`，桌面 1710×1112、截图 1024×640、`settleMs=100`）。**以下为 macOS 版数据**（Windows 版沿用同一套循环与参数，尚未单独做同口径计时）。
 **口径**：**忽略每次 Run 的首轮**（首轮要建前缀缓存，不反映稳态速度）；取**最快值**作为达标依据。
 
 ### 14.1 最快数据
@@ -541,7 +574,7 @@ Python 运行时查找顺序：`DSD_VOICE_PYTHON` → 打包内嵌 `Contents/Res
 3. **截图延迟压到 100ms**：`settleMs` 统一 0.1s，不做条件判断（实测截图整体中位 0.224s）。
 4. **上下文图片固定 2 张**：当前截图 + 最近一次真正操作前的截图，空等轮次不占图位 → 图片 token 稳定、prefill 不膨胀。
 5. **单轮最多 5 个工具，同一工具可重复，流式输出一行执行一行**——不等整段输出完成、工具之间无额外间隔；执行期间不逐条等界面，整轮结束统一 `wait_ui` 等一次。「点输入框→输入→回车」在模型还在输出时就已经做完。
-6. **事件驱动等待**：画面帧 / AX 通知 / NSWorkspace 三路序号，最长 400ms、稳定 70ms 就返回（另保留 100ms 截图延迟）。
+6. **事件驱动等待**：三路变更序号（macOS：画面帧 / AX 通知 / NSWorkspace；Windows：画面帧 / UIA 变更事件 / WinEventHook 前台与窗口），最长 400ms、稳定 70ms 就返回（另保留 100ms 截图延迟）。
 
 ### 14.4 语音侧的速度逻辑
 
@@ -550,7 +583,7 @@ Python 运行时查找顺序：`DSD_VOICE_PYTHON` → 打包内嵌 `Contents/Res
 - **上下文预算压到 2K**（`--max-context 2048`，下限 512，可用 `DSD_VOICE_MAX_CONTEXT` 覆盖）：预算越小，prefill 越快、KV 缓存越小。`fit_budget()` 的裁剪顺序是 **先保生成 token → 再砍热词（尾部截断并重新编码校验）→ 最后裁音频尾部**，绝不牺牲输出。
 - **加载时自校准**：用 2s 静音实测固定开销与每秒音频 token 数（实测约 **15 token + 13 token/秒**），之后每句按真实预算精确裁剪，不靠猜。
 - **VAD 端点快**：静音累计 **300ms** 即切句；**640ms 预卷**保住句首、**最后有效人声 + 360ms** 保住句尾不截字；单段上限 15s。
-- **每句清缓存**：`mx.clear_cache()` + `gc.collect()`，并设 `mx.set_cache_limit(512MB)` 安全阀——否则 MLX 缓冲区缓存会随句子长度一路涨到数 GB，进程被系统换页后反而更慢。
+- **每句清缓存**：`mx.clear_cache()` + `gc.collect()`，并设 `mx.set_cache_limit(512MB)` 安全阀——否则 MLX 缓冲区缓存会随句子长度一路涨到数 GB，进程被系统换页后反而更慢。（Windows 的 llama-server 自己管理缓存，每句只 `gc.collect()`。）
 - **积压即丢弃**：识别队列积压 ≥2 句时直接丢新句（发 `dropped` 事件），宁可少一句也不让延迟滚雪球。
 - **启动静音窗**：光边启动音的剩余时长作为 `--mute-ms` 传给 worker，避免开场自触发。
 - **识别完直接可用**：`final` 文本直接 `agent.submitUserInput()`——空闲时作为新目标开跑，运行中作为同优先级插话注入，中间没有二次确认环节。
@@ -565,7 +598,7 @@ Python 运行时查找顺序：`DSD_VOICE_PYTHON` → 打包内嵌 `Contents/Res
 
 ## 15. 快速开始
 
-面向只想**直接用起来**的用户（macOS Apple Silicon / arm64）。
+面向只想**直接用起来**的用户。**步骤以 macOS（Apple Silicon / arm64）为例**；Windows 只需替换模型包与权限两点（见下方「Windows 用户」），完整步骤见 §17.7 与 [README.win.md](README.win.md)。
 
 ### 15.1 准备
 
@@ -582,20 +615,22 @@ Python 运行时查找顺序：`DSD_VOICE_PYTHON` → 打包内嵌 `Contents/Res
 
 3. **首次运行的四项系统权限**：屏幕录制、辅助功能、输入监控、麦克风。首次启动会引导授权，缺任一都会弹引导窗。
 
+> **Windows 用户**：在「文档」下放模型包 `DSDiveX-models-v0.1.0-windows-x64.zip`（直接解压到「文档」，得到 `Documents\DSDiveXMODLE\models\qwen3-asr\*.gguf` 与 `models\silero_vad.onnx`，**macOS 模型包不通用**）；不需要四项 TCC 权限，只有麦克风需要系统授权。没有模型也能用：设置页把识别引擎切到「云端 DeepSeek ASR」或「无语音模式（键入）」。
+
 ### 15.2 运行
 
-- 直接打开打包好的 `DSDiveX.app`（首次打开若被 Gatekeeper 拦，右键 → 打开，或 `xattr -cr DSDiveX.app`）。
-- 打开后只有**主窗口**：在「模型与端点」填入 DeepSeek API Key 与模型（默认 `deepseek-flash`），点保存；在「语音与热词」确认语音设置（本地 `qwen3mlx` 或云端）。
+- 直接打开打包好的 `DSDiveX.app`（首次打开若被 Gatekeeper 拦，右键 → 打开，或 `xattr -cr DSDiveX.app`）；Windows 打开 `DSDiveX-win-x64\DSDiveX.exe`（未签名，SmartScreen 提示时选「仍要运行」）。
+- 打开后只有**主窗口**：在「模型与端点」填入 DeepSeek API Key 与模型（默认 `deepseek-flash`），点保存；在「语音与热词」确认语音设置（macOS 本地 `qwen3mlx` / Windows 本地 `qwen3vulkan`，或云端、或无语音模式）。
 - 点主窗口右上角 **「启动服务」**：出现彩虹光边与顶部指示窗，语音模型加载完成后状态栏显示「正在监听」。
 - 对着麦克风说一句话即可下指令，例如「帮我去 GitHub 搜一下 DSDiveX」；运行中想接管，**双击 `Esc`** 立即停止；要彻底停掉服务点 **「停止服务」**（只留设置窗）。
 
-> 托盘菜单栏图标是四向箭头：点它可打开主窗口，右键菜单可启动/停止服务、权限检查、退出。设置页可预览热词、查看请求调用情况与运行日志。
+> macOS 菜单栏图标是四向箭头（Windows 为通知区彩色托盘图标）：点它可打开主窗口，右键菜单可启动/停止服务、权限检查、退出。设置页可预览热词、查看请求调用情况与运行日志；主窗口概览页的输入框可直接键入指令。
 
 ---
 
-## 16. 源码运行
+## 16. 源码运行（macOS）
 
-面向想**改代码 / 自己打包**的开发者。前置：macOS Apple Silicon、Node.js + npm、Swift（Xcode 命令行工具）、Python 3.12。
+面向想**改代码 / 自己打包**的开发者（Windows 见 §17.7）。前置：macOS Apple Silicon、Node.js + npm、Swift（Xcode 命令行工具）、Python 3.12。
 
 ### 16.1 安装依赖
 
@@ -632,6 +667,109 @@ npm start                         # = electron .
 ```
 
 打包脚本会自动对 App 做 ad-hoc 签名（`com.dsdivex.mac`）；未公证，其他机器首次打开会被 Gatekeeper 拦。日常改代码后不想整体重打包，可把变更 `cp` 进 `dist/DSDiveX.app/Contents/Resources/app/` 对应路径再重签名，细节见 §12。
+
+---
+
+## 17. Windows 技术实现（独立章节）
+
+> 本节是 Windows 版的技术细节，与 macOS 章节并列，不重复 §1–§16 的通用内容；快速上手见 [README.win.md](README.win.md)，移植过程与验证流水账见 [docs/WINDOWS-PORT.md](docs/WINDOWS-PORT.md) §10，helper 协议见 [docs/helper-protocol.md](docs/helper-protocol.md)。
+
+### 17.1 架构（与 macOS 的对照）
+
+| 层 | macOS | Windows |
+|---|---|---|
+| 原生 helper | `native/helper.swift`（Swift，ScreenCaptureKit / CGEvent / AX） | `native/win/helper.py`（Python，GDI `BitBlt` / `SendInput` / UIAutomation），协议与 macOS 完全一致 |
+| helper 启动 | `lib/native.js` 直接 spawn `native/helper` | `platform.helperCommand()`：优先 `native/helper.exe`，否则用 Python 跑 `native/win/helper.py`（`DSD_HELPER` / `DSD_HELPER_PYTHON` 可覆盖） |
+| 本地语音 | Qwen3-ASR-0.6B **MLX**（`qwen3mlx`，safetensors） | Qwen3-ASR-0.6B **GGUF** 经 llama.cpp `llama-server.exe`（`qwen3vulkan`，Vulkan） |
+| 语音运行时 | `qwen3-asr-mlx`（pip） | `native/llama-vulkan/llama-server.exe`（llama.cpp b13733 预编译，约 78MB，不入库） |
+| 启动音 | `afplay assets/glow-start.m4a` | PowerShell `System.Media.SoundPlayer` 播放 `assets/glow-start.wav`（缺文件则静默跳过） |
+| 托盘 | 四向箭头模板图（`tray-arrowTemplate.png`） | 彩色 `tray-win.png` / `tray-win@2x.png`（32px） |
+| 权限 | TCC 四项 | 无 TCC；仅麦克风走系统隐私设置，其余 helper 直接调 Win32 API |
+| 覆盖层 | `alwaysOnTop('screen-saver')` + 跨空间 | `alwaysOnTop(true)` + `setContentProtection(true)` + 每屏缩 1px + `moveTop()` 守护 |
+| 提示词 | `execRulesMac`（约 8848 字） | `winRulesBody` + `execRulesWin`（约 9033 字，见 §17.4） |
+| 打包 | `scripts/package_mac.sh` → `.app` + `.dmg` | `scripts/package_win.ps1` → `dist\DSDiveX-win-x64\DSDiveX.exe`（明文目录，内嵌 Python 运行时与 llama-vulkan） |
+
+两边共用：`lib/agent.js` 循环与工具 DSL、`lib/voice.js` 协议、`lib/hotwords.js`（词表按平台取）、`lib/glowWindow.js`、`lib/annotationWindow.js`、`src/*.html`。平台差异全部收在 `lib/platform.js`。
+
+### 17.2 Windows helper（`native/win/helper.py`）
+
+- 协议与 `docs/helper-protocol.md` 完全一致：stdin/stdout 一行一个 JSON，带 `id`，事件（`double_esc`）无 `id`。
+- 抓屏：GDI `BitBlt` 抓主屏 → Pillow 缩放（同 macOS 公式：`outW = clamp(round(sw*1152/1264), 640, min(fw,1920))`）→ 画刻度（**左/下边缘**）与 3 倍鼠标箭头 → JPEG q=0.68；入口进程为 Per-Monitor DPI aware（物理像素）。
+- 输入：`SendInput`（鼠标移动/左键/右键/双击/滚轮；键盘 Unicode），`type` 走剪贴板粘贴并恢复；`delete`=0x2E、`backspace`=0x08。
+- 控件树/动作：UIAutomation（`ControlViewWalker`，≤75 节点、深度 9、超时保护）；命令线程先 `CoInitializeEx(APARTMENTTHREADED)`。
+- 窗口：`EnumWindows` + `ShowWindow` / `SetWindowPos` / `WM_CLOSE`（兜底 `SC_CLOSE`）；`win fill` 即最大化到工作区。
+- App：开始菜单 `.lnk` + 已安装列表按**完全相等 > 整词 > 词元 > 中文子串**打分（英文不再子串包含，避免 `OpenCode` 误命中 `Flash 8 Video Encoder` 之类）；UWP 按 bundle 分组（`ApplicationFrameHost` 同宿主 pid 不误杀）；`open` 无窗口时发 `Ctrl+N`。
+- 系统搜索：`Win+S` 等待 `SearchHost/SearchApp` 真正成为前台后再输入，未聚焦返回 `spotlight_not_focused`；`control_center`：`Win+A` 快速设置，按 `ShellExperienceHost` 状态返回 `already_open/already_closed`。
+- 事件驱动等待：三路序号——屏幕帧差（低分辨率缩略图比对）、UIA 属性/结构变更事件、`SetWinEventHook`（前台/窗口）；最长 400ms / 稳定 70ms。
+- 双击 Esc：`SetWindowsHookExW(WH_KEYBOARD_LL)`，300ms 内两次 `VK_ESCAPE` → `{"event":"double_esc"}`。
+- `perms/request_perms/trusted` 恒返回 `{ax:true, screen:true, listen:true}`；UIPI（前台窗口 elevated）由 UI 提示以管理员身份运行。
+
+### 17.3 语音（Windows）
+
+- `voice/voice_worker.py` 新增 `--engine qwen3vulkan --llama-server <exe> --gguf-model <main.gguf> --mmproj <mmproj.gguf> --hotwords <ctx> --max-context 2048`。
+- `VulkanASR`：启动 `llama-server.exe -m <main> --mmproj <mmproj> --jinja --host 127.0.0.1 --port <free> -c 2048 -ngl 99 -np 1 --no-webui`，等 `/health`（最多 180s）；AMD/Intel 显卡自动加 `GGML_VK_DISABLE_COOPMAT/COOPMAT2/INTEGER_DOT_PRODUCT=1`（`DSD_VK_SAFE=1` 强制关闭）；Windows Job Object（`KILL_ON_JOB_CLOSE`）保证宿主被杀时 llama-server 一并退出。
+- 转写：把 16k 单声道 WAV（base64）发到本地 `/v1/chat/completions` 的 `input_audio`，system 位置放热词；若该构建拒绝 content part 则自动回退 `/v1/audio/transcriptions`（multipart `file`）并记住；输出剥离 `<|...|>`、`<asr_text>`、`language X` 前缀。本地请求统一走 `ProxyHandler({})`，不受 `HTTP_PROXY` 影响。
+- 上下文预算：`fit_budget_vk()` 无 tokenizer，按「中文 1 / 其他 0.5 字符 + 8」估算热词 token，同样**先保生成 → 再砍热词 → 最后裁音频尾部**；加载时用 1s 静音探测固定开销（实测 `prompt_overhead≈13`、`audio_tokens_per_sec≈12.5`）。
+- 管道编码：worker 顶部 `sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)`；Node 侧 spawn 时设 `PYTHONIOENCODING=utf-8`、`PYTHONUTF8=1`，`readline` 带 `crlfDelay: Infinity`，避免中文转写乱码。
+- 查找顺序：`platform.llamaServerCandidates()`（`DSD_LLAMA_SERVER` → `native/llama-vulkan/llama-server.exe` → `.../bin/llama-server.exe` → `resources/app/native/llama-vulkan/...`）、`findGgufModelDir()`（`qwen3-asr/` 优先，主模型优先 `Q8_0`，`mmproj-*.gguf` 必选）；缺失时日志与状态给出明确提示。
+- 模型 `qwen3-asr` 目录：`%USERPROFILE%\Documents\DSDiveXMODLE\models\qwen3-asr\Qwen3-ASR-0.6B-Q8_0.gguf`（约 805MB）+ `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf`（约 214MB）+ `models\silero_vad.onnx`（两边通用）。
+- 实测（Windows 本机）：`model_loaded`（~2.9s，`Vulkan0: AMD Radeon(TM) Graphics`）→ 一句 10.5s 音频 `final`（`asr_ms≈2.2s`）；打包版启动日志亦为同一路径。
+
+### 17.4 提示词与 Agent（Windows）
+
+- `winRulesBody(settleLabel)`（约 9033 字符，每轮一字不差）与 `execRulesWin()`，由 `execRules()` 按平台分发；DSL 与 macOS **完全相同**。完整快照见 `docs/SYSTEM_PROMPT_WIN.md`。
+- 与 macOS 版的差异：系统名（Windows）、窗口按钮（右上角 — □ ×，按从左到右的位置认）、快捷键 `ctrl+…`（`ctrl+l/t/n` 重点）、文件资源管理器、Microsoft Edge、`Win+S` 搜索、`Win+A` 操作中心、`C:\Users\<用户>\…` 路径、`win fill` = 最大化、`dock` = 任务栏、`finder` = 资源管理器。
+- 回执文案、`ACTION_LABEL`、抓屏失败提示、主文件夹路径分隔符、运行中 App 说明都按 `IS_WIN` 切换；`geo()` 在 Windows 用 `display.bounds × scaleFactor` 换算物理像素。
+- 抓屏兜底：helper `capture` 失败时先用 `lastCapture()` 的上一张图继续（标记 `stale`），并发 capture 去重，避免慢机器上一次瞬时失败就中止整轮。注意：macOS 与 Windows 共用这段兜底逻辑。
+
+### 17.5 覆盖层、窗口与托盘（Windows 专属修复）
+
+- **覆盖层每屏缩 1px**（`platform.overlayBounds`）：Windows 上「置顶且盖满整块显示器」的窗口会让本进程之后再新建/显示的窗口 `setAlwaysOnTop(true)` 全部失效（指示窗被普通窗口挡住）；缩 1px 后光边/标注/指示窗均正常置顶（macOS 原样返回）。
+- **抓屏排除**：Windows 上隐藏创建的窗口永远设不上 `WDA_EXCLUDEFROMCAPTURE`，所以光边/标注窗口在 Windows 上 `show: platform.isWin` 创建即显示，并在 `showInactive()` 后再调一次 `platform.applyOverlay()`。
+- **任务栏遮挡**：任务栏 `Shell_TrayWnd` 也是置顶窗口，会在新窗口出现或任务栏刷新时跑到光边之上；`platform.raiseOverlay()` 对可见覆盖层 `moveTop()`，`main.js` 在创建指示窗后立刻提一次，并在服务运行期间每秒守护（`overlayKeeper`），停止服务时清除。
+- **托盘**：单实例锁（`app.requestSingleInstanceLock()`，第二次启动退出并唤起已有窗口）；`createTray()` 幂等；Windows 用彩色 `tray-win.png`；`setAppUserModelId('com.fangkuai.dsdivex')`。
+- 主窗口 / 权限窗图标用 `assets/icons/app.ico`；`package_win.ps1` 用 `scripts/bin/rcedit-x64.exe` 写入 exe 图标与公司名 `FangKuaiAAA`、版本 `0.4.1`。
+
+### 17.6 已知限制（Windows）
+
+1. **UIPI**：管理员权限窗口（任务管理器等）需以管理员身份运行 DSDiveX 才能操控。
+2. **DPI / 多屏**：按主屏验证过；混合 DPI 多屏、负坐标虚拟桌面建议再实测。
+3. **中文输入法**：`type` 走剪贴板粘贴，不受 IME 组词影响，但会短暂占用剪贴板（约 0.9s 后恢复）。
+4. **Vulkan 兼容性**：老驱动可能初始化失败，可在 `native/llama-vulkan/` 换 CPU 版 llama.cpp（同协议），或设置里切云端 ASR / 无语音模式。
+5. **抓屏排除**：`WDA_EXCLUDEFROMCAPTURE` 在旧系统/远程桌面下可能失效，届时可能拍到覆盖层。
+6. **模型包不通用**：Windows 用 `DSDiveX-models-v0.1.0-windows-x64.zip`（GGUF + mmproj + silero_vad.onnx），与 macOS 的 MLX 包互换无效；`silero_vad.onnx` 两边通用。
+
+### 17.7 Windows 运行、打包与模型包
+
+```powershell
+# 1) Python 依赖（helper + 语音 worker 共用；Python 3.11+）
+py -3 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-win.txt
+
+# 2) Node 依赖（Electron 38）
+npm install        # 国内可先设 $env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+
+# 3) llama.cpp Vulkan 运行时 -> native\llama-vulkan\llama-server.exe（约 78MB）
+curl.exe -L -o llama-vulkan.zip https://github.com/ggml-org/llama.cpp/releases/download/b13733/llama-b13733-bin-win-vulkan-x64.zip
+Expand-Archive llama-vulkan.zip -DestinationPath native\llama-vulkan
+native\llama-vulkan\llama-server.exe --list-devices   # 应看到 Vulkan0: <你的显卡>
+
+# 4) 模型（可跳过：先用云端 DeepSeek ASR / 无语音模式）
+powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1          # 默认 hf-mirror
+powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1 -Proxy http://127.0.0.1:7890   # 走代理
+
+# 5) 启动（只开设置窗口；点「启动服务」后才加载语音模型与 Agent）
+npm start
+
+# 6) 打包
+powershell -ExecutionPolicy Bypass -File scripts\package_win.ps1          # -> dist\DSDiveX-win-x64\DSDiveX.exe
+powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> dist\DSDiveX-models-v0.1.0-windows-x64.zip
+```
+
+- `package_win.ps1` 产物是明文目录：`DSDiveX.exe` + `resources\app\`（含 `native\win\helper.py`、`native\llama-vulkan\`）+ 内嵌 `resources\python\python.exe` 及依赖（numpy / pillow / comtypes / onnxruntime / sounddevice），**目标机器无需安装 Python**；`-WithPython:$false` 可跳过内嵌，`-PythonHome <dir>` 可指定基础 Python，`-OutDir <dir>` 指定输出目录（目录被占用时自动回退到 `<name>-new`）。
+- 模型包 `DSDiveX-models-v0.1.0-windows-x64.zip` 自带顶层 `DSDiveXMODLE\` 目录（`DSDiveXMODLE\models\qwen3-asr\*.gguf`、`silero_vad.onnx`、`README.txt`、`安装说明.txt`），**直接解压到「文档」**即可得到 `%USERPROFILE%\Documents\DSDiveXMODLE\models\...`。
+- 环境变量：`DSD_HELPER` / `DSD_HELPER_PYTHON` / `DSD_VOICE_PYTHON` / `DSD_LLAMA_SERVER` / `DSD_VOICE_MODELS` / `DSD_VOICE_MAX_CONTEXT` / `DSD_VK_SAFE` / `DSD_NO_VOICE`（详见 §13 与 README.win.md）。
+- 配置与日志位于 Electron `userData` 目录（`config.json`、`runs/`）；模型目录固定 `%USERPROFILE%\Documents\DSDiveXMODLE`。
 
 ---
 

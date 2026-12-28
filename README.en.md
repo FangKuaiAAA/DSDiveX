@@ -5,6 +5,7 @@
   <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/macOS-arm64-1f1f1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-orange?style=for-the-badge" alt="Apple Silicon">
+  <img src="https://img.shields.io/badge/Windows-x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows">
   <img src="https://img.shields.io/badge/Electron-38-black?style=for-the-badge&logo=electron&logoColor=white" alt="Electron">
   <img src="https://img.shields.io/badge/LLM-DeepSeek-blueviolet?style=for-the-badge" alt="DeepSeek">
 </p>
@@ -54,9 +55,11 @@ For example: "Open my GitHub and find my latest repository" ----- DSDiveX launch
  **Built on DeepSeek LLM calls with thinking disabled, which respond extremely fast.**
  
 - Version: `0.4.1`
-- Platform: macOS (Apple Silicon / arm64), Electron 38 + Swift native helper + Python voice worker
-(Only these for now — just for now)
-- Honest note: this project has just reached its third version and some features may still be rough -- I will keep optimizing speed, improving the UI, adding Windows support, multilingual support……… plus more modes and features. I hope it has a bright long-term future!
+- Platform:
+  - **macOS**: Apple Silicon (arm64), Electron 38 + Swift native helper + Python voice worker (MLX)
+  - **Windows**: x64, Electron 38 + Python helper (Win32 / UIAutomation) + Python voice worker (llama.cpp Vulkan)
+  - Both platforms share the same agent core, tool DSL and UI; Windows setup guide: [README.win.md](README.win.md), technical details: §17.
+- Honest note: this project has just reached its fourth version and some features may still be rough -- I will keep optimizing speed, improving the UI, multilingual support……… plus more modes and features. I hope it has a bright long-term future!
 - Experts are welcome to join
 ---
 Friend link ---- Linux DO community
@@ -120,7 +123,7 @@ After its actions, the model can write a marker on its own line — its only job
 ### `may_wait`: tells the next few rounds "this may need a wait".
   When the model expects the next step may need waiting for loading or animation, it writes `may_wait` on its own line.
 
-  Typical cases: just launched or opened an app, just visited a site / typed a URL / clicked a link / searched / refreshed, just opened a file or window, just clicked a button or tab that loads content, just logged in or submitted a form, just exported / saved / uploaded / synced, just opened Spotlight or a command palette, just switched account or workspace — or anything where the screen is expected to change by itself.
+  Typical cases: just launched or opened an app, just visited a site / typed a URL / clicked a link / searched / refreshed, just opened a file or window, just clicked a button or tab that loads content, just logged in or submitted a form, just exported / saved / uploaded / synced, just opened system search (macOS Spotlight / Windows search) or a command palette, just switched account or workspace — or anything where the screen is expected to change by itself.
   Once recorded, the next **at most two rounds** carry the hint:
 
   "the previous step thought the next step may need a wait — but the actual screen still rules: if it has loaded, carry on normally; if it is still loading, leave this round empty". If the model starts doing any real action in those two rounds, the reminder stops immediately; if it keeps waiting, it ends by itself after two rounds.
@@ -128,13 +131,14 @@ After its actions, the model can write a marker on its own line — its only job
 
 ### 🎙️ Voice: local recognition + hotwords — say it, and it's an instruction
 
-- **Fully local**: Silero VAD segmentation + **Qwen3-ASR-0.6B (MLX)** recognition; audio is never uploaded, works offline.
-- **Hotword boost** (`lib/hotwords.js`, up to 180 entries): locally installed app names (re-scanned every launch, **always kept**) → developer/site terms → macOS system terms → user extras; case-insensitive deduplication, assembled into one context string placed in the ASR system prompt — **app names and proper nouns are basically never misrecognized**.
+- **Fully local**: Silero VAD segmentation + **Qwen3-ASR-0.6B** recognition; audio is never uploaded, works offline. Backend by platform: **MLX** on macOS (`qwen3mlx`), **llama.cpp Vulkan** on Windows (`qwen3vulkan`, GGUF model).
+- **Hotword boost** (`lib/hotwords.js`, up to 180 entries): locally installed app names (re-scanned every launch, **always kept**) → developer/site terms → system terms (macOS or Windows word list) → user extras; case-insensitive deduplication, assembled into one context string placed in the ASR system prompt — **app names and proper nouns are basically never misrecognized**.
 - **2K context budget** (`--max-context 2048`): smaller budget means faster prefill and smaller KV cache; trimming order is **preserve generation first → trim hotwords next → trim audio tail last**; at load time it self-calibrates with 2s of silence (about 15 tokens + 13 tokens/sec). **Only affects the speech model; the main LLM / agent context is untouched.**
 - **Fast endpoint, no clipped words**: cut after 300ms silence; 640ms pre-roll keeps the beginning, last voiced frame + 360ms keeps the end; 15s maximum segment.
-- **No backlog, no memory blowup**: `mx.clear_cache()` + `gc.collect()` after every transcription (512MB cache cap); new utterances are dropped when the recognition queue has ≥2 pending.
+- **No backlog, no memory blowup**: clear cache + `gc.collect()` after every transcription (macOS clears the MLX buffer cache with a 512MB cap; Windows lets llama-server manage its KV cache per request); new utterances are dropped when the recognition queue has ≥2 pending.
 - **Zero confirmation**: recognized text goes straight into the agent — starts a new goal when idle, or injects a **same-priority interjection** while running (never truncated, newest intent first).
 
+(Typing input and no-voice mode are supported too.) Windows voice uses GGUF + Vulkan — see §17.
 See [§8 Voice Pipeline](#8-voice-pipeline) and [§14.4 Voice-Side Latency Logic](#144-voice-side-latency-logic).
 
 ### 🆚 Compared with OpenAI Skydive
@@ -145,11 +149,11 @@ See [§8 Voice Pipeline](#8-voice-pipeline) and [§14.4 Voice-Side Latency Logic
 |---|---|---|
 | Model | DeepSeek (bring your own API key, endpoint switchable) | GPT‑6.1 Terra (closed-source, ChatGPT desktop only) |
 | How it sees the screen | **No video stream**: 2 screenshots + text context per round, ~41% static-prefix cache hit | **Live video stream** of the whole desktop continuously sent to the model, visible even while actions run |
-| Voice | Local Silero VAD + **Qwen3-ASR-0.6B (MLX)** transcribes to text before the agent; 180 hotwords, 2K context budget | Speech goes directly into the model as an **audio token stream**, no transcription |
+| Voice | Local Silero VAD + **Qwen3-ASR-0.6B** (macOS MLX / Windows Vulkan) transcribes to text before the agent; 180 hotwords, 2K context budget | Speech goes directly into the model as an **audio token stream**, no transcription |
 | Speed | Measured: fastest **0.889s** between actions, **0.353s** model decision, **0.275s** TTFT | Official: **17×** (Default) / **26×** (Fastest) faster than the old Computer Use; ~**2 min** per task on OSWorld 2.1 (was ~11 min) |
 | Stop / take over | **Double-press Esc** | Double-press Esc / on-screen stop button / move the mouse |
 | Screen overlay | Rainbow glow border + screen annotations / HUD overlay | On-screen text, drawings, annotations |
-| Extra abilities | Direct AX tree operations (`press`/`set`/`focus eN`), window close/minimize/fill/arrange, Spotlight search, 0–1000 normalized coordinates | Pauses for human review on sensitive actions (sending messages, permanent deletion) |
+| Extra abilities | Direct control-tree operations (macOS AX / Windows UIA, `press`/`set`/`focus eN`), window close/minimize/fill/arrange, system search (Spotlight / Win+S), 0–1000 normalized coordinates | Pauses for human review on sensitive actions (sending messages, permanent deletion) |
 | Requirements | Own API key + local model pack; voice works offline | Requires ChatGPT Pro / Business Premium subscription |
 | Privacy | Screenshots go only to the API endpoint you configure; run logs stay local in `runs/` | Official: does not store screen images or microphone audio |
 
@@ -160,12 +164,14 @@ See [§8 Voice Pipeline](#8-voice-pipeline) and [§14.4 Voice-Side Latency Logic
 ## 1. Runtime Logic in One Sentence
 
 ```
-Mic ──VAD segmentation──> local Qwen3-ASR (MLX) ──text──> Agent
-                                                         │
-      ┌──────────────────────────────────────────────────┘
+Mic ──VAD segmentation──> local Qwen3-ASR (macOS: MLX / Windows: Vulkan llama.cpp) ──text──> Agent
+                                                                                             │
+      ┌──────────────────────────────────────────────────────────────────────────────────────┘
       │  plan (optional, skipped by default) → loop { screenshot + context → LLM 1–5 tool lines → stream-execute line by line → single event-driven wait }
       ▼
- Swift helper (screen capture / CGEvent mouse & keyboard / AX controls / windows / Spotlight) ──> real desktop
+ native helper (screen capture / mouse & keyboard / control tree / windows / system search) ──> real desktop
+   macOS: Swift helper (ScreenCaptureKit / CGEvent / AX / Spotlight)
+   Windows: Python helper (Win32 GDI / SendInput / UIAutomation / Win+S)
 ```
 
 The model **does not receive a video stream**. Each round sends only "current screenshot + screenshot from before the last real action + text context", emits a minimal tool DSL (one tool per line), which the client parses and executes immediately. The goal is **the lowest possible single-round LLM round-trip time**.
@@ -179,32 +185,36 @@ The model **does not receive a video stream**. Each round sends only "current sc
 | `main.js` | Electron main process: config load/migrate, windows (indicator/settings/permissions), tray, IPC, voice start/stop, agent lifecycle |
 | `preload.js` | Minimal renderer ↔ main bridge (`contextIsolation`) |
 | `lib/agent.js` | **Core**: system prompt, tool DSL parsing/execution, screenshot context management, optional plan + execute LLM calls, run logs |
-| `lib/native.js` | Long-lived Swift helper wrapper (id multiplexing allows concurrent calls; the agent sends up to 5 per round, one per streamed line, with no extra gap) |
+| `lib/native.js` | Long-lived helper wrapper (macOS spawns `native/helper`; Windows spawns `native/helper.exe` or Python running `native/win/helper.py`; id multiplexing allows concurrent calls; the agent sends up to 5 per round, one per streamed line, with no extra gap) |
+| `lib/platform.js` | **Platform layer**: helper launch command, local ASR engine (macOS `qwen3mlx` / Windows `qwen3vulkan`), llama-server lookup, self-window exclusion list, overlay bounds / topmost, TCC ↔ `ms-settings`, Python runtime and model-pack naming |
 | `lib/voice.js` | Python voice worker process management + event forwarding + cloud ASR upload |
-| `lib/hotwords.js` | Hotword context assembly (built-in `访达 / Finder` pinned first + local app names + developer terms + system terms + user extras, cap 180) |
+| `lib/hotwords.js` | Hotword context assembly (built-in app terms pinned first + local app names + developer terms + system terms + user extras, cap 180; system / built-in word lists picked per platform: macOS or Windows) |
 | `lib/glowWindow.js` | Full-screen rainbow glow border (click-through, debounced rebuild on display changes, startup chime; `stop()` closes it and resets the intro so the next start replays) |
 | `lib/annotationWindow.js` | Full-screen transparent annotation/HUD overlay (click-through, excluded from screenshots) |
-| `native/helper.swift` | **Native abilities**: ScreenCaptureKit capture, CGEvent injection, AXUIElement tree/actions, NSWorkspace, window arrangement, Spotlight, Control Center, double-Esc listener, event-driven wait |
-| `voice/voice_worker.py` | Microphone capture + Silero VAD state machine + local Qwen3-ASR (MLX) / cloud segmentation |
+| `native/helper.swift` | **macOS native abilities**: ScreenCaptureKit capture, CGEvent injection, AXUIElement tree/actions, NSWorkspace, window arrangement, Spotlight, Control Center, double-Esc listener, event-driven wait |
+| `native/win/helper.py` | **Windows helper**: GDI capture, SendInput, UIAutomation, Win32 windows, Win+S search, Win+A quick settings, low-level keyboard hook for double-Esc, event-driven wait (same protocol as the macOS helper, see `docs/helper-protocol.md`) |
+| `voice/voice_worker.py` | Microphone capture + Silero VAD state machine + local Qwen3-ASR (`qwen3mlx` MLX / `qwen3vulkan` llama-server) / cloud segmentation |
 | `src/*.html` | Indicator window, settings/control main window, permission onboarding, rainbow glow, annotation overlay |
-| `assets/icons/` | App icon, `tray-arrowTemplate.png` / `@2x` menu-bar arrow template icons, circular logo |
+| `assets/icons/` | App icon (`app.ico` for the Windows exe), `tray-arrowTemplate.png` / `@2x` menu-bar arrow template icons (macOS), `tray-win.png` tray icon (Windows), circular logo |
 | `test/agent-batch.test.js` | Offline tests: parser / streaming queue / stop-on-failure (`node --test`) |
-| `docs/SYSTEM_PROMPT.md` / `docs/WINDOWS-PORT.md` | Full prompt snapshot / Windows port preparation |
-| `scripts/package_mac.sh` | Build `dist/DSDiveX.app` (embeds Python runtime, **no models**) |
-| `scripts/package_models_mac.sh` | Build standalone model pack `dist/DSDiveX-models-v0.1.0-macos-arm64.zip` |
+| `docs/SYSTEM_PROMPT.md` / `docs/SYSTEM_PROMPT_WIN.md` | Full prompt snapshots (macOS / Windows) |
+| `docs/WINDOWS-PORT.md` / `docs/helper-protocol.md` | Windows port documentation / helper JSON-line protocol (requests and responses of 25 commands) |
+| `scripts/package_mac.sh` / `scripts/package_models_mac.sh` | macOS packaging: `dist/DSDiveX.app` / model pack `DSDiveX-models-v0.1.0-macos-arm64.zip` |
+| `scripts/package_win.ps1` / `scripts/package_models_win.ps1` / `scripts/get_models_win.ps1` | Windows packaging: `dist\DSDiveX-win-x64\DSDiveX.exe` / model pack `DSDiveX-models-v0.1.0-windows-x64.zip` / download GGUF models |
+| `requirements-win.txt` | Windows Python dependencies (numpy / pillow / onnxruntime / sounddevice / comtypes) |
 
 ---
 
 ## 3. Startup Flow
 
-1. **Read settings**: load your config from `~/Library/Application Support/dsdivex-mac/config.json`, and quietly update old defaults to new ones (such as max steps and screenshot delay).
-2. **Open only the main window**: no rainbow border and no top bar yet, and neither the voice model nor the AI is loaded. The app only checks whether the local voice model is installed and tells you in the window.
-3. When you press **启动服务 (Start Service)** at the top right (also available from the four-way-arrow menu in the menu bar):
-   - start the small native helper that takes screenshots and moves the mouse and keyboard;
+1. **Read settings**: load your config from `config.json` in the user-data directory (macOS: `~/Library/Application Support/dsdivex-mac/`; Windows: Electron `userData` directory), and quietly update old defaults to new ones (such as max steps, screenshot delay, or the other platform's voice engine name).
+2. **Open only the main window**: no rainbow border and no top bar yet, and neither the voice model nor the AI is loaded. The app only checks whether the local voice model is installed and tells you in the window (macOS: MLX model; Windows: GGUF main model + mmproj + `silero_vad.onnx` + `llama-server.exe`).
+3. When you press **启动服务 (Start Service)** at the top right (also available from the menu of the four-way-arrow menu-bar icon on macOS / the tray icon on Windows):
+   - start the small native helper that takes screenshots and moves the mouse and keyboard (macOS Swift helper / Windows Python helper);
    - prepare the AI agent;
-   - light up the full-screen rainbow border (same intro animation and sound as before);
+   - light up the full-screen rainbow border (same intro animation and sound: `afplay` with m4a on macOS, PowerShell `SoundPlayer` with wav on Windows);
    - show the small status bar at the top of the screen;
-   - on the very first start, ask for the needed permissions (screen recording, accessibility, input monitoring, microphone) — a guide only pops up if something is missing, and it never blocks startup;
+   - on the very first start, ask for the needed permissions (macOS four TCC items: screen recording, accessibility, input monitoring, microphone; Windows only the microphone, the rest is done by the helper calling Win32 APIs directly) — a guide only pops up if something is missing, and it never blocks startup;
    - start loading voice recognition: ask for the microphone first; while the startup sound is still playing the microphone stays off so the sound is not mistaken for your voice; also re-scan which apps are installed to refresh the voice hotwords.
 4. Press **停止服务 (Stop Service)**: voice recognition and the AI both stop, on-screen notes are cleared, and the rainbow border and top bar are closed too — only the main window remains. Next time you start, the intro animation and sound play again.
 
@@ -246,7 +256,7 @@ Besides action lines, the model may add a small marker on its own line after its
   ```
 
 - **`may_wait`: tells the next few rounds "this may need a wait".**
-  When the model expects the next step may need waiting for loading or animation, it writes `may_wait` on its own line (writing `maybe_wait` or Chinese "可能需要等待" is also accepted). Typical cases: just launched/opened an app, just visited a site / typed a URL / clicked a link / searched / refreshed, just opened a file or window, just clicked a button or tab that loads content, just logged in or submitted a form, just exported / saved / uploaded / synced, just opened Spotlight or a command palette, just switched account or workspace — or anything where the screen is expected to change by itself.
+  When the model expects the next step may need waiting for loading or animation, it writes `may_wait` on its own line (writing `maybe_wait` or Chinese "可能需要等待" is also accepted). Typical cases: just launched/opened an app, just visited a site / typed a URL / clicked a link / searched / refreshed, just opened a file or window, just clicked a button or tab that loads content, just logged in or submitted a form, just exported / saved / uploaded / synced, just opened system search (macOS Spotlight / Windows Win+S) or a command palette, just switched account or workspace — or anything where the screen is expected to change by itself.
   Once recorded, the next **at most two rounds** carry the hint: "the previous step thought the next step may need a wait — but the actual screen still rules: if it has loaded, carry on normally; if it is still loading, leave this round empty". If the model starts doing any real action during those rounds, the reminder stops immediately; if it keeps waiting, it ends by itself after two rounds. It starts over with every new task. Logged as `may_wait_prev / may_wait_out / may_wait_ttl`.
 
   Example:
@@ -268,22 +278,23 @@ Besides action lines, the model may add a small marker on its own line after its
 
 ### 4.5 Per-run Logs
 
-Written to `~/Library/Application Support/dsdivex-mac/runs/run-<timestamp>.json`, containing meta, plan_call, per-step request_text / raw_output / usage / ttft / tools and results, final message and history.
+Written to `runs/run-<timestamp>.json` in the user-data directory (macOS: `~/Library/Application Support/dsdivex-mac/runs/`; Windows: `%APPDATA%\<app name>\runs\`), containing meta, plan_call, per-step request_text / raw_output / usage / ttft / tools and results, final message and history.
 
 ---
 
 ## 5. Screenshots and Coordinates
 
-`doCapture()` in `native/helper.swift`:
+`doCapture()` in `native/helper.swift` (on Windows, the same function in `native/win/helper.py`):
 
 - Uses **ScreenCaptureKit** (`SCScreenshotManager`) to capture the main display; **excludes all of this app's own windows** (glow, indicator, annotation, HUD), keeping only the settings window whose title contains "设置" (Settings).
+  - Windows: GDI `BitBlt` capture of the whole screen; overlay windows are excluded from capture with `setContentProtection(true)` (`WDA_EXCLUDEFROMCAPTURE`, Win10 2004+); each overlay is 1px smaller than the display so the OS doesn't treat it as a full-screen topmost window (see §17).
 - **Scaling**: proportional scaling based on "1264-wide window → 1152px", capped at 1920px wide (~1558×1013 here). **Always a downscaled image, never the original.**
-- **Ruler**: draws a 0–1000 normalized scale along the left/top edges (white text and ticks on translucent gray); font and line widths scale with resolution.
+- **Ruler**: 0–1000 normalized scale on the left/top edges on macOS and the left/bottom edges on Windows (white text and ticks on translucent gray); font and line widths scale with resolution.
 - **Mouse indicator**: draws a **3× magnified white arrow pointer** (black outline + drop shadow), its **tip exactly at the mouse position** (outline expansion compensated; measured error ≤1px). No rings or crosshairs.
 - Encodes JPEG q=0.68; returns base64 plus `desktop_dim` / `full_px` / `mouse_px` / `app_snapshot` / elapsed time.
 - With `DSD_CAPTURE_RAW=1`: lossless PNG of the original image, no ruler and no pointer (diagnostics only).
 
-**Coordinate convention**: the model always emits **0–1000 normalized coordinates** (per-mille; x left→right, y top→bottom). `parseMouseAction()` maps them to logical points on Electron's primary display (`deskW × deskH`) and hands them to the helper for CGEvent injection.
+**Coordinate convention**: the model always emits **0–1000 normalized coordinates** (per-mille; x left→right, y top→bottom). `parseMouseAction()` maps them to logical points on Electron's primary display (`deskW × deskH`) and hands them to the helper for CGEvent injection; the Windows helper works in physical pixels (Per-Monitor DPI aware) and `geo()` converts with `display.bounds × scaleFactor` before `SendInput`.
 
 ---
 
@@ -292,30 +303,30 @@ Written to `~/Library/Application Support/dsdivex-mac/runs/run-<timestamp>.json`
 | Tool | Description |
 |---|---|
 | `c X Y` | Left click |
-| `dc X Y` | Left double-click (open a Spotlight-found file/folder, double-click title bar for fullscreen) |
+| `dc X Y` | Left double-click (open a found file/folder, double-click title bar for fullscreen/maximize) |
 | `r X Y` | Right click |
 | `d X1 Y1 X2 Y2` | Drag |
 | `s X Y down\|up N` | Scroll (`N` max 10) |
-| `key enter\|esc\|tab\|space\|delete\|up\|down\|left\|right\|cmd+a\|cmd+c\|cmd+v\|cmd+w\|cmd+s…` | Key press |
+| `key enter\|esc\|tab\|space\|delete\|up\|down\|left\|right\|cmd+a\|ctrl+a\|cmd+c\|ctrl+c\|cmd+w\|ctrl+w…` | Key press; modifiers are written `cmd` (macOS) or `ctrl` (Windows) |
 | `type "text"` | Keyboard input (paste text) |
-| `press eN` / `set eN "text"` / `focus eN` | AX tree operations (refs come from the tree) |
-| `open <App>` | **Open or switch to an app** (not running → launch and bring to front; running → activate and restore windows; **if it is running with no windows at all, a new window is created automatically** via Cmd+N fallback; `dock activate <App>` still parses to `open`) |
-| `dock list` / `dock quit <App>` | List Dock / menu-bar apps / quit an app |
+| `press eN` / `set eN "text"` / `focus eN` | Control-tree operations (macOS AX / Windows UIA; refs come from the tree) |
+| `open <App>` | **Open or switch to an app** (not running → launch and bring to front; running → activate and restore windows; **if it is running with no windows at all, a new window is created automatically** via `Cmd+N` on macOS / `Ctrl+N` on Windows; `dock activate <App>` still parses to `open`) |
+| `dock list` / `dock quit <App>` | List running apps / quit an app (macOS: Dock and menu-bar apps; Windows: taskbar / running apps) |
 | `win list` / `win focus` / `win move <wid> X Y` / `win resize <wid> W H` | Window query and adjustment |
-| `win close <wid\|App>` | Close window (AX close button first, `cmd+w` fallback) |
+| `win close <wid\|App>` | Close window (macOS: AX close button first, `cmd+w` fallback; Windows: `WM_CLOSE`, `SC_CLOSE` fallback) |
 | `win minimize <wid\|App>` / `win restore <App>` | Minimize / restore |
-| `win fill <wid\|App>` (alias `maximize`) | **Fill the visible screen area** (macOS has no true maximize; doesn't enter fullscreen space) |
+| `win fill <wid\|App>` (alias `maximize`) | **Fill the visible screen area** (macOS has no true maximize and doesn't enter fullscreen space; on Windows this is maximize to the work area) |
 | `win tile <wid\|App> left\|right\|top\|bottom\|full\|tl\|tr\|bl\|br` | Tile to half-screen or corners |
-| `win arrange <AppA> <AppB> [topbottom]` | Place two windows side by side (default left/right; sequential to avoid AX contention) |
-| `spotlight ["query"]` | Open Spotlight and **write directly into the search field** (AX value, no clipboard, **never presses Enter**) |
-| `control_center [open\|close]` | Open / close Control Center |
-| `hotkey <modifier>+<letter>` | Shortcut: 1–2 modifiers (`cmd`/`ctrl`/`alt`/`shift`) + a single letter, e.g. `hotkey cmd+shift+s`; **prefer shortcuts** |
-| `finder <path>` | Open a path in Finder (directory → Finder window; file → reveal & select; supports `~` and absolute paths), e.g. `finder ~/Desktop` |
+| `win arrange <AppA> <AppB> [topbottom]` | Place two windows side by side (default left/right; sequential to avoid focus contention) |
+| `spotlight ["query"]` | Open system search and **write directly into the search field** (macOS Spotlight: AX value; Windows: Win+S then typed; never uses the clipboard, **never presses Enter**) |
+| `control_center [open\|close]` | Open / close Control Center (macOS) or Action Center / Quick Settings (Windows, Win+A) |
+| `hotkey <modifier>+<letter>` | Shortcut: 1–2 modifiers (`cmd`/`ctrl`/`alt`/`shift`) + a single letter, e.g. `hotkey cmd+shift+s` (Windows: `hotkey ctrl+shift+s`); **prefer shortcuts** |
+| `finder <path>` | Open a path in the file manager (directory → window; file → reveal & select; supports `~` and absolute paths), e.g. `finder ~/Desktop`; Finder on macOS, File Explorer on Windows |
 | `annotate X Y "≤9 chars"` / `hud "≤9 chars"` | On-screen annotation / transient toast (**fewer than 10 characters**; required for user messages, no plain text replies) |
 | `maybe_done` / `may_wait` | Optional marker lines (not tools, outside the 5-tool budget): "this action may have completed the task" / "the next step may need waiting"; see §4.3 |
 | `done <message>` / `fail <reason>` | Finish (must be on its own final line; message/reason **fewer than 10 characters**) |
 
-> Note: `open` handles both opening and switching apps — launches if not running, brings it forward if in the background, restores it if minimized, and creates a new window when there is none. `hotkey` sends keyboard shortcuts, `finder` opens a folder or selects a file in Finder, and right-click is `r`; Chinese and English spellings (`右键`, `right click`, `rc`) are all accepted.
+> Note: `open` handles both opening and switching apps — launches if not running, brings it forward if in the background, restores it if minimized, and creates a new window when there is none. `hotkey` sends keyboard shortcuts, `finder` opens a location or selects a file in Finder (macOS) / File Explorer (Windows), and right-click is `r`; Chinese and English spellings (`右键`, `right click`, `rc`) are all accepted. Tool names and the DSL are identical on both platforms; only the underlying system concepts differ (Dock ↔ taskbar, Spotlight ↔ Win+S, Control Center ↔ Action Center).
 
 ### Event-driven wait
 
@@ -329,7 +340,8 @@ After all actions in a batch are done, the program waits once for the screen to 
 
 ## 7. What the Instruction Sheet Teaches the Model (`execRules()`)
 
-> This "instruction sheet" is about 8848 characters and is identical every round (so it can be cached). The full text is in `docs/SYSTEM_PROMPT.md`.
+> This "instruction sheet" is about 8848 characters (about 9033 on Windows) and is identical every round (so it can be cached). The full text is in `docs/SYSTEM_PROMPT.md` (macOS) and `docs/SYSTEM_PROMPT_WIN.md` (Windows).
+> **This section uses the macOS sheet as the example.** The Windows sheet has the same structure with Windows concepts (top-right minimize/maximize/close buttons, `ctrl+…` shortcuts, File Explorer, Microsoft Edge, Win+S search, Win+A Action Center, `C:\Users\…` paths, `win fill` = maximize, etc.); see §17.4 for the full list of differences.
 
 - **Who it is**: you are DSDiveX, an AI that operates macOS for the user by writing short commands. Each line is run the moment it is written; write only commands in order — no explanations, no numbering, no Markdown.
 - **Commands only, no chatting**: output only 1–5 action lines or a final `done`/`fail` line; never write prose for the user — to tell the user something, use an on-screen note (`annotate`/`hud`); notes and closing lines are under 10 characters; start with the most useful step immediately, speed matters; speak the user's language.
@@ -359,6 +371,8 @@ After all actions in a batch are done, the program waits once for the screen to 
 
 ### 8.1 Capture and segmentation (`voice/voice_worker.py`)
 
+> Capture and segmentation are shared by both platforms; on Windows the worker also forces UTF-8 on its pipes (`PYTHONIOENCODING=utf-8` / `PYTHONUTF8=1`) so Chinese transcripts don't become garbled.
+
 `sounddevice` 16k mono → Silero VAD v5 (onnxruntime, 512 frames/chunk) state machine:
 
 - Trigger: 2 consecutive frames with `prob ≥ 0.68` and RMS above the energy gate (adaptive noise floor ×2.2, minimum 0.008);
@@ -372,17 +386,21 @@ After all actions in a batch are done, the program waits once for the screen to 
 
 | Mode | Description |
 |---|---|
-| `qwen3mlx` (default) | Local **Qwen3-ASR-0.6B (MLX)** at `~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16` |
+| `qwen3mlx` (macOS default) | Local **Qwen3-ASR-0.6B (MLX)** at `~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16` |
+| `qwen3vulkan` (Windows default) | Local **Qwen3-ASR-0.6B GGUF** through llama.cpp `llama-server.exe` (Vulkan) at `%USERPROFILE%\Documents\DSDiveXMODLE\models\qwen3-asr\` (main model + `mmproj-*.gguf`); `silero_vad.onnx` is shared by both platforms |
 | `deepseek` | Cloud `POST /v1/tools/asr` (multipart `file`, 16-bit PCM WAV) |
+| `none` | No-voice mode (use by typing, experimental): no speech model is loaded; type instructions in the input box on the Overview page |
+
+> Model packs are not interchangeable: the macOS `Qwen3-ASR-0.6B-bf16` (MLX safetensors) can't be used on Windows; Windows needs the GGUF pack (`DSDiveX-models-v0.1.0-windows-x64.zip`).
 
 **Context budget 2k** (`--max-context`, default 2048, overridable via `DSD_VOICE_MAX_CONTEXT`, minimum 512):
 `fit_budget()` fits "fixed system prompt + hotwords + audio tokens + generation tokens" into the budget, in the order **preserve generation first → trim hotwords next (tail truncation with re-encode validation) → trim audio tail last**. At load time it **self-calibrates** fixed overhead and audio tokens per second with 2s of silence (measured about 15 tokens + 13 tokens/sec).
 
-**Memory control**: after every transcription, `mx.clear_cache()` + `gc.collect()`, plus `mx.set_cache_limit(512MB)` — otherwise the MLX buffer cache grows to several GB as utterance lengths vary. When the recognition queue has ≥2 pending utterances, new ones are dropped (emits a `dropped` event).
+**Memory control**: on macOS, after every transcription `mx.clear_cache()` + `gc.collect()`, plus `mx.set_cache_limit(512MB)` — otherwise the MLX buffer cache grows to several GB as utterance lengths vary; on Windows llama-server manages its KV cache itself and only `gc.collect()` runs. When the recognition queue has ≥2 pending utterances, new ones are dropped (emits a `dropped` event).
 
 ### 8.3 Hotwords (`lib/hotwords.js`)
 
-Priority: **built-in `访达 / Finder` (pinned first, never truncated)** → locally installed app names (re-scanned each launch, including Finder) → developer/site terms → macOS system terms → user extras; case-insensitive deduplication, separator cleaning, **cap of 180 entries** (truncate from lowest priority when exceeded; app names are always kept). Assembled into one context string placed in the ASR system prompt.
+Priority: **built-in app terms (pinned first, never truncated; `访达 / Finder` on macOS, `文件资源管理器 / 记事本 / 计算器 / 设置 / Microsoft Edge` on Windows)** → locally installed app names (re-scanned each launch) → developer/site terms → system terms (macOS or Windows list, switched by platform) → user extras; case-insensitive deduplication, separator cleaning, **cap of 180 entries** (truncate from lowest priority when exceeded; app names are always kept). Assembled into one context string placed in the ASR system prompt.
 
 ### 8.4 Voice → Instruction
 
@@ -390,19 +408,20 @@ Worker emits `final` → `VoiceService.onFinal` → `agent.submitUserInput()`:
 
 - Agent **idle** → start a new run with it as the goal;
 - Agent **running** → inject as a **same-priority interjection** (`userMessages` never truncated, newest intent first);
-- the recognized text is also shown in the **blue bubble** at the top; when the task finishes, the AI's final answer **replaces it in place** and turns green.
+- the recognized text is also shown in the **blue bubble** at the top; when the task finishes, the AI's final answer **replaces it in place** and turns green;
+- **typed chat** in the Overview page input box goes through the same `submitUserInput` path (new task when idle / same-priority interjection while running) and shows in the same blue bubble.
 
 ---
 
-## 9. Windows and What You See
+## 9. Interface
 
-- **Main window (settings / control panel)**: just like macOS System Settings — categories on the left, the current page on the right.
+- **Main window (settings / control panel)**: categories on the left, the current page on the right (macOS styled like System Settings; on Windows the same UI, with the About page platform / stack and the voice engine options switching automatically).
   - Left categories: Service (Overview) / Settings (Model & Endpoint, Voice & Hotwords, Task & Run) / Monitoring (Requests, System Permissions, Run Logs) / Other (About). A small green dot lights up next to Overview while the service is running.
   - Always visible at the top right: the current status (service not started / starting… / running) and the **Start Service / Stop Service** button, in whichever category you open.
   - Overview: a big card showing the service status, plus your key settings and a few tips below.
   - At the bottom there is only a **Save Settings** button on the right (it briefly shows "saved" after you click it).
   - **About**: a large app icon, name and version in the middle, plus developer, platform, technologies used and the open-source license.
-- **Starting and stopping**: when you open the app there is only the main window; pressing Start is what brings up the rainbow border and top bar and loads voice and AI; pressing Stop closes everything and leaves only the main window. The menu bar icon is a four-way arrow — click it to open the main window; its right-click menu can also start/stop the service, check permissions and quit.
+- **Starting and stopping**: when you open the app there is only the main window; pressing Start is what brings up the rainbow border and top bar and loads voice and AI; pressing Stop closes everything and leaves only the main window. The macOS menu-bar icon is a four-way arrow and the Windows tray icon is a color icon — click either to open the main window; the right-click menu can start/stop the service, check permissions and quit (Windows has a single-instance lock, so launching again only raises the existing window).
 - **The small bar at the top of the screen** (you can't click it, it doesn't block the mouse, it always stays on top and grows with its content): only three parts, top to bottom:
   1. the round app logo (72 pixels, same look);
   2. a long status bar: on the left a small dot when you are not speaking (gray idle, blue running, orange planning/reset, green done, red error) that turns into 5 little bars bouncing with your voice while you speak; in the middle the current status (listening, hearing you…, transcribing…, running…); on the right step N of M. **Only while the AI is actually operating the computer does a soft five-layer rainbow edge appear around this bar, slowly flowing and changing color; it fades out when done.**
@@ -410,7 +429,7 @@ Worker emits `final` → `VoiceService.onFinal` → `agent.submitUserInput()`:
   (The old separate voice card, tip bubble and completion capsule are gone; the window is wider only to make room for the glow.)
 - **Full-screen rainbow border**: wraps the whole screen, ignores mouse clicks and never steals focus from the current app; it doesn't flicker when displays or resolutions change; starting the service replays the intro animation and sound.
 - **On-screen notes / brief messages**: full-screen, transparent and click-through; the AI uses them to point at something or show a short sentence on your screen, and screenshots leave them out.
-- **Permission guide**: lists screen recording, accessibility, input monitoring and microphone, and asks for all of them the first time you press Start; it only appears if something is missing and never blocks startup; if the checker itself fails, it shows "检测失败" and the reason instead of falsely saying "not granted".
+- **Permission guide**: on macOS it lists screen recording, accessibility, input monitoring and microphone and asks for all of them the first time you press Start; on Windows only the microphone needs authorization (capture, keyboard/mouse and the global key hook go straight to Win32 APIs through the helper — no TCC, plus a UIPI note); it only appears if something is missing and never blocks startup; if the checker itself fails, it shows "检测失败" and the reason instead of falsely saying "not granted".
 
 ---
 
@@ -427,7 +446,8 @@ Worker emits `final` → `VoiceService.onFinal` → `agent.submitUserInput()`:
 | `planEnabled` | `false` | Run a separate planning call before the first execution round (skipped by default) |
 | `temperature` | 0 | |
 | `voiceEnabled` | true | |
-| `asrProvider` | `qwen3mlx` | or `deepseek` |
+| `asrProvider` | `qwen3mlx` (macOS) / `qwen3vulkan` (Windows) | or `deepseek` (cloud), `none` (no-voice mode, typing) |
+| `customParams` | `''` | Custom request parameters (JSON object text merged into every model request; experimental) |
 | `asrBaseUrl` / `asrApiKey` | `''` | Empty inherits main config (cloud only) |
 | `hotwordsEnabled` / `hotwordsIncludeApps` / `hotwordsExtra` | true / true / `''` | Hotwords |
 | `permsOnboarded` | false | First-launch permission onboarding flag |
@@ -438,6 +458,8 @@ On config changes: if any ASR-related field changes, the voice process is **auto
 ---
 
 ## 11. Permissions
+
+**macOS (TCC)**
 
 | Permission | Purpose |
 |---|---|
@@ -450,9 +472,18 @@ On config changes: if any ASR-related field changes, the voice process is **auto
 - If the helper that checks permissions doesn't start properly, the permissions page shows 「检测失败」 and the reason instead of falsely reporting 「未授权」.
 - Voice hotwords always include 「访达 / Finder」 at the very front, so they are never cut off by the 180-entry cap.
 
+**Windows**
+
+- **None** of macOS's screen recording / accessibility / input monitoring authorizations are needed: capture (GDI `BitBlt`), keyboard/mouse (`SendInput`), the control tree (UIAutomation) and global double-Esc (low-level keyboard hook) are all done by the bundled Python helper calling Win32 APIs directly.
+- Only the **microphone** is controlled by Windows (Settings → Privacy & security → Microphone); without voice you can pick "No voice mode (use by typing)" or cloud ASR.
+- **UIPI**: windows running as administrator (Task Manager, some installers) can't be operated by a normal-privilege DSDiveX — start DSDiveX as administrator as well.
+- Overlays (indicator / glow / annotation) are excluded from capture with `setContentProtection(true)` (`WDA_EXCLUDEFROMCAPTURE`, Win10 2004+); on old systems or remote desktop they may still be captured, see §17.6.
+
 ---
 
-## 12. Build and Distribution
+## 12. Build and Distribution (macOS)
+
+> Windows build, packaging and model pack are in §17.7.
 
 ```bash
 cd mac
@@ -495,14 +526,17 @@ The app is **ad-hoc signed** (`com.dsdivex.mac`, with an identifier-based design
 | `DSD_SAVE_IMAGES` | Save each step's screenshot to `runs/debug/` |
 | `DSD_AUTOSTART` / `DSD_TEST_INTERJECT` / `DSD_EXIT_AFTER` | Automated smoke tests |
 | `DSD_DIAG` / `DSD_SHOW_PERMS` | Permission and window diagnostics |
+| `DSD_START_ONLY` | Automation hook: with `DSD_AUTOSTART`, only start the service and don't call `agent.run()` automatically |
+| `DSD_LLAMA_SERVER` / `DSD_HELPER_PYTHON` / `DSD_VOICE_MODELS` | Windows: specify llama-server / the helper's Python / the model directory (see §17) |
+| `DSD_VK_SAFE` | Windows: force-disable the Vulkan coopmat / integer-dot extensions |
 
-Python runtime lookup order: `DSD_VOICE_PYTHON` → bundled `Contents/Resources/python` → `mac/.venv` → system Python.
+**Python runtime lookup order**: `DSD_VOICE_PYTHON` → bundled Python (macOS `Contents/Resources/python/bin/python3.12`; Windows `resources\python\python.exe`) → `.venv` (macOS `bin/python`; Windows `Scripts\python.exe`) → system Python. The Windows helper uses `DSD_HELPER_PYTHON` or the same candidates.
 
 ---
 
 ## 14. Measured Speed (Current Fastest Data)
 
-**Sample**: 5 runs / **50 rounds** from the last app launch (`run-2026-12-20T20-23-12` ~ `run-2026-12-20T20-25-38`; desktop 1710×1112, screenshot 1024×640, `settleMs=100`).
+**Sample**: 5 runs / **50 rounds** from the last app launch (`run-2026-12-20T20-23-12` ~ `run-2026-12-20T20-25-38`; desktop 1710×1112, screenshot 1024×640, `settleMs=100`). **These are macOS numbers** (Windows runs the same loop and parameters but has not been timed the same way yet).
 **Methodology**: **exclude the first round of each run** (cache warm-up, not representative of steady state); report **fastest values** as the pass criterion.
 
 ### 14.1 Fastest data
@@ -531,7 +565,7 @@ Python runtime lookup order: `DSD_VOICE_PYTHON` → bundled `Contents/Resources/
 3. **Screenshot delay cut to 100ms**: `settleMs` is a uniform 0.1s with no conditionals (measured screenshot median 0.224s overall).
 4. **Fixed 2 context images**: current screenshot + screenshot from before the last real action; empty wait rounds take no image slot → stable image token count, no prefill bloat.
 5. **Up to 5 tools per round, same tool may repeat, stream-execute line by line** — no waiting for the full response and no gap between tools; no per-tool UI wait, one `wait_ui` after the batch. "Click input → type → Enter" finishes while the model is still streaming.
-6. **Event-driven wait**: screen frames / AX notifications / NSWorkspace sequence counters; returns after max 400ms or 70ms of stability (plus the 100ms screenshot delay).
+6. **Event-driven wait**: three sequence counters (macOS: screen frames / AX notifications / NSWorkspace; Windows: screen frames / UIA change events / WinEventHook foreground and window events); returns after max 400ms or 70ms of stability (plus the 100ms screenshot delay).
 
 ### 14.4 Voice-side latency logic
 
@@ -540,7 +574,7 @@ Voice is "say a sentence → immediately execute an instruction"; latency mainly
 - **Context budget cut to 2K** (`--max-context 2048`, minimum 512, overridable via `DSD_VOICE_MAX_CONTEXT`): smaller budget means faster prefill and smaller KV cache. `fit_budget()` trims in the order **preserve generation tokens → trim hotwords (tail truncation with re-encode validation) → trim audio tail**; output is never sacrificed.
 - **Self-calibration at load**: 2s of silence measures fixed overhead and audio tokens/sec (measured ~**15 tokens + 13 tokens/sec**), then each utterance is trimmed precisely to the real budget instead of guessing.
 - **Fast VAD endpoint**: cut after **300ms** accumulated silence; **640ms pre-roll** keeps the beginning, **last voiced frame + 360ms** keeps the end without clipping; 15s maximum segment.
-- **Clear cache every utterance**: `mx.clear_cache()` + `gc.collect()`, with an `mx.set_cache_limit(512MB)` safety valve — otherwise the MLX buffer cache grows to several GB with varying utterance lengths, and the process gets swapped, making it slower.
+- **Clear cache every utterance**: `mx.clear_cache()` + `gc.collect()`, with an `mx.set_cache_limit(512MB)` safety valve — otherwise the MLX buffer cache grows to several GB with varying utterance lengths, and the process gets swapped, making it slower. (On Windows llama-server manages its own cache and only `gc.collect()` runs.)
 - **Drop on backlog**: when ≥2 utterances are pending, drop new ones (emit `dropped`), preferring to lose one sentence over snowballing latency.
 - **Startup mute window**: remaining glow-chime duration is passed as `--mute-ms` so the chime never self-triggers.
 - **Ready on final**: `final` text goes straight to `agent.submitUserInput()` — starts a new goal when idle, injects a same-priority interjection while running, with no second confirmation.
@@ -555,7 +589,7 @@ Voice is "say a sentence → immediately execute an instruction"; latency mainly
 
 ## 15. Quick Start
 
-For users who just want to **use it directly** (macOS Apple Silicon / arm64).
+For users who just want to **use it directly**. **The steps below use macOS (Apple Silicon / arm64) as the example**; on Windows only the model pack and permissions differ (see the "Windows users" note below) — full steps are in §17.7 and [README.win.md](README.win.md).
 
 ### 15.1 Preparation
 
@@ -572,20 +606,22 @@ For users who just want to **use it directly** (macOS Apple Silicon / arm64).
 
 3. **Four system permissions on first run**: screen recording, accessibility, input monitoring, microphone. First launch guides you through them; any missing permission pops up the guide.
 
+> **Windows users**: put the model pack `DSDiveX-models-v0.1.0-windows-x64.zip` under Documents (extract straight into Documents to get `Documents\DSDiveXMODLE\models\qwen3-asr\*.gguf` and `models\silero_vad.onnx`; **macOS model packs don't work here**); the four TCC permissions aren't needed — only the microphone is authorized by Windows. No model is fine too: switch the engine in Settings to "Cloud DeepSeek ASR" or "No voice mode (use by typing)".
+
 ### 15.2 Run
 
-- Open the packaged `DSDiveX.app` directly (if Gatekeeper blocks the first launch: right-click → Open, or `xattr -cr DSDiveX.app`).
-- Only the **main window** opens. Under Model & Endpoint enter your DeepSeek API Key and model (default `deepseek-flash`) and save; under Voice & Hotwords confirm the voice setup (local `qwen3mlx` or cloud).
+- Open the packaged `DSDiveX.app` directly (if Gatekeeper blocks the first launch: right-click → Open, or `xattr -cr DSDiveX.app`); on Windows open `DSDiveX-win-x64\DSDiveX.exe` (unsigned; choose "Run anyway" if SmartScreen warns).
+- Only the **main window** opens. Under Model & Endpoint enter your DeepSeek API Key and model (default `deepseek-flash`) and save; under Voice & Hotwords confirm the voice setup (macOS local `qwen3mlx` / Windows local `qwen3vulkan`, or cloud, or no-voice mode).
 - Press **启动服务 (Start Service)** at the top-right: the rainbow glow border and top indicator appear; once the voice model is loaded the status bar shows 「正在监听」.
 - Say a sentence to the microphone to issue an instruction, e.g. "Help me search GitHub for DSDiveX"; to take over mid-run, **double-press `Esc`** to stop immediately; to stop the service entirely press **停止服务 (Stop Service)** (only the settings window remains).
 
-> The menu bar icon is a four-way arrow: click it to open the main window; its context menu can start/stop the service, check permissions and quit. Settings lets you preview hotwords and view request usage and run logs.
+> On macOS the menu-bar icon is a four-way arrow (on Windows it is a color tray icon): click it to open the main window; its context menu can start/stop the service, check permissions and quit. Settings lets you preview hotwords and view request usage and run logs; the input box on the Overview page accepts typed instructions directly.
 
 ---
 
-## 16. Run from Source
+## 16. Run from Source (macOS)
 
-For developers who want to **modify code / package it themselves**. Requirements: macOS Apple Silicon, Node.js + npm, Swift (Xcode command line tools), Python 3.12.
+For developers who want to **modify code / package it themselves** (Windows: §17.7). Requirements: macOS Apple Silicon, Node.js + npm, Swift (Xcode command line tools), Python 3.12.
 
 ### 16.1 Install dependencies
 
@@ -622,6 +658,109 @@ After launch the flow matches the packaged app: permission onboarding → fill A
 ```
 
 The packaging script ad-hoc signs the app (`com.dsdivex.mac`); it is not notarized, so Gatekeeper will block the first launch on other machines. For quick edits without a full rebuild, `cp` changed files into `dist/DSDiveX.app/Contents/Resources/app/` and re-sign; details in §12.
+
+---
+
+## 17. Windows Technical Implementation (Dedicated Section)
+
+> This section covers the Windows-specific details next to the macOS chapters and does not repeat the shared content of §1–§16. For quick setup see [README.win.md](README.win.md), for the porting log and verification notes see [docs/WINDOWS-PORT.md](docs/WINDOWS-PORT.md) §10, and for the helper protocol see [docs/helper-protocol.md](docs/helper-protocol.md).
+
+### 17.1 Architecture (compared with macOS)
+
+| Layer | macOS | Windows |
+|---|---|---|
+| Native helper | `native/helper.swift` (Swift, ScreenCaptureKit / CGEvent / AX) | `native/win/helper.py` (Python, GDI `BitBlt` / `SendInput` / UIAutomation), protocol identical to macOS |
+| Helper launch | `lib/native.js` spawns `native/helper` directly | `platform.helperCommand()`: prefers `native/helper.exe`, otherwise runs `native/win/helper.py` with Python (`DSD_HELPER` / `DSD_HELPER_PYTHON` override) |
+| Local speech | Qwen3-ASR-0.6B **MLX** (`qwen3mlx`, safetensors) | Qwen3-ASR-0.6B **GGUF** through llama.cpp `llama-server.exe` (`qwen3vulkan`, Vulkan) |
+| Speech runtime | `qwen3-asr-mlx` (pip) | `native/llama-vulkan/llama-server.exe` (llama.cpp b13733 prebuilt, ~78MB, not checked in) |
+| Startup sound | `afplay assets/glow-start.m4a` | PowerShell `System.Media.SoundPlayer` playing `assets/glow-start.wav` (silently skipped if missing) |
+| Tray | four-way arrow template (`tray-arrowTemplate.png`) | color `tray-win.png` / `tray-win@2x.png` (32px) |
+| Permissions | four TCC items | no TCC; only microphone uses system privacy settings, the rest calls Win32 APIs through the helper |
+| Overlays | `alwaysOnTop('screen-saver')` + all workspaces | `alwaysOnTop(true)` + `setContentProtection(true)` + 1px-shrunk per display + `moveTop()` keeper |
+| Prompt | `execRulesMac` (~8848 chars) | `winRulesBody` + `execRulesWin` (~9033 chars, see §17.4) |
+| Packaging | `scripts/package_mac.sh` → `.app` + `.dmg` | `scripts/package_win.ps1` → `dist\DSDiveX-win-x64\DSDiveX.exe` (plain directory, embeds Python runtime + llama-vulkan) |
+
+Shared on both platforms: the `lib/agent.js` loop and tool DSL, `lib/voice.js` protocol, `lib/hotwords.js` (word lists picked per platform), `lib/glowWindow.js`, `lib/annotationWindow.js`, `src/*.html`. All platform differences live in `lib/platform.js`.
+
+### 17.2 Windows helper (`native/win/helper.py`)
+
+- Protocol identical to `docs/helper-protocol.md`: one JSON per line over stdin/stdout, with `id`; events (`double_esc`) carry no `id`.
+- Capture: GDI `BitBlt` of the primary screen → Pillow scaling (same formula as macOS: `outW = clamp(round(sw*1152/1264), 640, min(fw,1920))`) → ruler on the **left/bottom edges** + 3× mouse arrow → JPEG q=0.68; the process is Per-Monitor DPI aware (physical pixels).
+- Input: `SendInput` (mouse move / left / right / double-click / wheel; Unicode keyboard); `type` pastes via the clipboard and restores it; `delete`=0x2E, `backspace`=0x08.
+- Control tree / actions: UIAutomation (`ControlViewWalker`, ≤75 nodes, depth 9, timeout guard); command threads call `CoInitializeEx(APARTMENTTHREADED)` first.
+- Windows: `EnumWindows` + `ShowWindow` / `SetWindowPos` / `WM_CLOSE` (`SC_CLOSE` fallback); `win fill` = maximize to the work area.
+- Apps: Start Menu `.lnk` + installed list scored by **exact match > whole word > token > Chinese substring** (English is no longer substring-matched, so `OpenCode` doesn't hit `Flash 8 Video Encoder`); UWP apps grouped by bundle (shared `ApplicationFrameHost` pid is not killed by mistake); `open` sends `Ctrl+N` when there is no window.
+- System search: `Win+S`, waits until `SearchHost/SearchApp` really comes to the foreground before typing; returns `spotlight_not_focused` if not focused. `control_center`: `Win+A` quick settings, returns `already_open/already_closed` based on `ShellExperienceHost` state.
+- Event-driven wait: three sequence counters — screen frame diff (low-res thumbnail compare), UIA property/structure change events, `SetWinEventHook` (foreground/window); max 400ms / stable 70ms.
+- Double-Esc: `SetWindowsHookExW(WH_KEYBOARD_LL)`, two `VK_ESCAPE` within 300ms → `{"event":"double_esc"}`.
+- `perms/request_perms/trusted` always return `{ax:true, screen:true, listen:true}`; UIPI (elevated foreground window) is reported by the UI, prompting to run as administrator.
+
+### 17.3 Speech (Windows)
+
+- `voice/voice_worker.py` gains `--engine qwen3vulkan --llama-server <exe> --gguf-model <main.gguf> --mmproj <mmproj.gguf> --hotwords <ctx> --max-context 2048`.
+- `VulkanASR`: launches `llama-server.exe -m <main> --mmproj <mmproj> --jinja --host 127.0.0.1 --port <free> -c 2048 -ngl 99 -np 1 --no-webui`, waits for `/health` (up to 180s); AMD/Intel GPUs automatically get `GGML_VK_DISABLE_COOPMAT/COOPMAT2/INTEGER_DOT_PRODUCT=1` (`DSD_VK_SAFE=1` forces it); a Windows Job Object (`KILL_ON_JOB_CLOSE`) ensures llama-server exits with the host.
+- Transcription: posts a 16k mono WAV (base64) to local `/v1/chat/completions` as `input_audio`, with hotwords in the system slot; if that build rejects content parts it falls back to `/v1/audio/transcriptions` (multipart `file`) and remembers the choice; output strips `<|...|>`, `<asr_text>` and the `language X` prefix. Local requests use `ProxyHandler({})` so `HTTP_PROXY` never interferes.
+- Context budget: `fit_budget_vk()` has no tokenizer and estimates hotword tokens as "Chinese 1 / other 0.5 chars + 8"; same order **preserve generation → trim hotwords → trim audio tail**; at load a 1s silent probe measures the fixed overhead (measured `prompt_overhead≈13`, `audio_tokens_per_sec≈12.5`).
+- Pipe encoding: worker top `sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)`; Node spawn sets `PYTHONIOENCODING=utf-8`, `PYTHONUTF8=1`, and `readline` uses `crlfDelay: Infinity` to avoid garbled Chinese transcripts.
+- Lookup order: `platform.llamaServerCandidates()` (`DSD_LLAMA_SERVER` → `native/llama-vulkan/llama-server.exe` → `.../bin/llama-server.exe` → `resources/app/native/llama-vulkan/...`), `findGgufModelDir()` (`qwen3-asr/` first, main model prefers `Q8_0`, `mmproj-*.gguf` required); missing files produce explicit log and status messages.
+- `qwen3-asr` model folder: `%USERPROFILE%\Documents\DSDiveXMODLE\models\qwen3-asr\Qwen3-ASR-0.6B-Q8_0.gguf` (~805MB) + `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` (~214MB) + `models\silero_vad.onnx` (shared with macOS).
+- Measured on Windows: `model_loaded` (~2.9s, `Vulkan0: AMD Radeon(TM) Graphics`) → `final` for a 10.5s utterance (`asr_ms≈2.2s`); the packaged build logs the same path.
+
+### 17.4 Prompt and Agent (Windows)
+
+- `winRulesBody(settleLabel)` (~9033 chars, identical every round) and `execRulesWin()`, dispatched by `execRules()` per platform; the DSL is **identical** to macOS. Full snapshot: `docs/SYSTEM_PROMPT_WIN.md`.
+- Differences from macOS: OS name (Windows), window buttons (top-right — □ ×, judged left to right), `ctrl+…` shortcuts (`ctrl+l/t/n` highlighted), File Explorer, Microsoft Edge, `Win+S` search, `Win+A` Action Center, `C:\Users\<user>\…` paths, `win fill` = maximize, `dock` = taskbar, `finder` = File Explorer.
+- Receipt wording, `ACTION_LABEL`, capture-failure hints, home-folder separator and running-app description all switch on `IS_WIN`; `geo()` on Windows converts with `display.bounds × scaleFactor` to physical pixels.
+- Capture fallback: when helper `capture` fails, `lastCapture()` (the previous image, tagged `stale`) keeps the round going, and concurrent captures are deduplicated, so one transient failure on a slow machine doesn't abort the run. Note: this fallback is shared by macOS and Windows.
+
+### 17.5 Overlays, windows and tray (Windows-specific fixes)
+
+- **Overlays 1px smaller per display** (`platform.overlayBounds`): on Windows a topmost window covering the whole display makes every later `setAlwaysOnTop(true)` in this process fail (the indicator gets hidden behind normal windows); shrinking by 1px fixes glow / annotation / indicator topmost (macOS keeps the original bounds).
+- **Capture exclusion**: on Windows a window created hidden can never get `WDA_EXCLUDEFROMCAPTURE`, so glow / annotation windows are created visible (`show: platform.isWin`) and `platform.applyOverlay()` is called again after `showInactive()`.
+- **Taskbar overlap**: the taskbar `Shell_TrayWnd` is also topmost and jumps above the glow when another topmost window appears or the taskbar refreshes; `platform.raiseOverlay()` calls `moveTop()` on visible overlays, `main.js` raises once after creating the indicator and keeps raising every second while the service runs (`overlayKeeper`), cleared on stop.
+- **Tray**: single-instance lock (`app.requestSingleInstanceLock()`, a second launch exits and raises the existing window); `createTray()` is idempotent; Windows uses the color `tray-win.png`; `setAppUserModelId('com.fangkuai.dsdivex')`.
+- Main / permission windows use `assets/icons/app.ico`; `package_win.ps1` uses `scripts/bin/rcedit-x64.exe` to write the exe icon, company name `FangKuaiAAA` and version `0.4.1`.
+
+### 17.6 Known limitations (Windows)
+
+1. **UIPI**: administrator windows (Task Manager, etc.) need DSDiveX to run as administrator to be operated.
+2. **DPI / multi-monitor**: verified on the primary display; mixed-DPI multi-monitor and negative-coordinate virtual desktops should be re-tested.
+3. **Chinese IME**: `type` pastes via the clipboard, unaffected by IME composition, but it briefly occupies the clipboard (restored after ~0.9s).
+4. **Vulkan compatibility**: old drivers may fail to initialize; swap `native/llama-vulkan/` for a CPU build of llama.cpp (same protocol) or switch to cloud ASR / no-voice mode in Settings.
+5. **Capture exclusion**: `WDA_EXCLUDEFROMCAPTURE` may not work on old systems / remote desktop, and overlays may be captured.
+6. **Model packs are not interchangeable**: Windows uses `DSDiveX-models-v0.1.0-windows-x64.zip` (GGUF + mmproj + silero_vad.onnx); the macOS MLX pack doesn't work here. `silero_vad.onnx` is shared.
+
+### 17.7 Windows run, packaging and model pack
+
+```powershell
+# 1) Python dependencies (shared by helper + voice worker; Python 3.11+)
+py -3 -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-win.txt
+
+# 2) Node dependencies (Electron 38)
+npm install        # in China: $env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+
+# 3) llama.cpp Vulkan runtime -> native\llama-vulkan\llama-server.exe (~78MB)
+curl.exe -L -o llama-vulkan.zip https://github.com/ggml-org/llama.cpp/releases/download/b13733/llama-b13733-bin-win-vulkan-x64.zip
+Expand-Archive llama-vulkan.zip -DestinationPath native\llama-vulkan
+native\llama-vulkan\llama-server.exe --list-devices   # should list Vulkan0: <your GPU>
+
+# 4) Models (optional: start with cloud DeepSeek ASR / no-voice mode)
+powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1          # default hf-mirror
+powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1 -Proxy http://127.0.0.1:7890   # via proxy
+
+# 5) Start (only the settings window opens; voice model + Agent load after pressing Start Service)
+npm start
+
+# 6) Package
+powershell -ExecutionPolicy Bypass -File scripts\package_win.ps1          # -> dist\DSDiveX-win-x64\DSDiveX.exe
+powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> dist\DSDiveX-models-v0.1.0-windows-x64.zip
+```
+
+- `package_win.ps1` output is a plain directory: `DSDiveX.exe` + `resources\app\` (including `native\win\helper.py`, `native\llama-vulkan\`) + embedded `resources\python\python.exe` with dependencies (numpy / pillow / comtypes / onnxruntime / sounddevice) — **no Python needed on the target machine**; `-WithPython:$false` skips the embedded runtime, `-PythonHome <dir>` selects the base Python, `-OutDir <dir>` sets the output folder (falls back to `<name>-new` if locked).
+- Model pack `DSDiveX-models-v0.1.0-windows-x64.zip` has a top-level `DSDiveXMODLE\` folder (`DSDiveXMODLE\models\qwen3-asr\*.gguf`, `silero_vad.onnx`, `README.txt`, `安装说明.txt`) — **extract straight into Documents** to get `%USERPROFILE%\Documents\DSDiveXMODLE\models\...`.
+- Environment variables: `DSD_HELPER` / `DSD_HELPER_PYTHON` / `DSD_VOICE_PYTHON` / `DSD_LLAMA_SERVER` / `DSD_VOICE_MODELS` / `DSD_VOICE_MAX_CONTEXT` / `DSD_VK_SAFE` / `DSD_NO_VOICE` (see §13 and README.win.md).
+- Config and logs live in Electron's `userData` directory (`config.json`, `runs/`); the model directory is fixed at `%USERPROFILE%\Documents\DSDiveXMODLE`.
 
 ---
 
