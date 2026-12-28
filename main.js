@@ -215,8 +215,8 @@ function saveCfg(patch) {
   // ASR 引擎 / Key / URL 变化：服务运行中才自动重启语音进程使配置生效；无语音模式则关闭语音进程
   if (asrSnapshot() !== prevAsr && serviceOn) {
     if (voiceRestartTimer) { clearTimeout(voiceRestartTimer); voiceRestartTimer = null; }
+    voiceStartSeq++; // 让仍在异步收集热词的旧启动请求失效
     if (normAsrProvider(cfg.asrProvider) === 'none' || cfg.voiceEnabled === false || process.env.DSD_NO_VOICE) {
-      voiceStartSeq++;
       try { if (voice) voice.stop(); } catch (_) {}
       lastVoiceState = { state: 'off', message: normAsrProvider(cfg.asrProvider) === 'none' ? '无语音模式（键入）' : '语音已关闭' };
       broadcast('voice', lastVoiceState);

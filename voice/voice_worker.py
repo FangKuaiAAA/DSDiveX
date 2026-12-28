@@ -353,12 +353,13 @@ class VulkanASR:
     @staticmethod
     def _clean_text(content):
         text = re.sub(r"<\|[^|]*\|>", "", str(content)).strip()
-        # Qwen3-ASR 输出形如 `language Chinese<asr_text>正文`（部分构建/模板是 `language Chinese\n正文`）
-        text = text.replace("<asr_text>", "").strip()
-        m = re.match(r"^language\s+([A-Za-z\u4e00-\u9fff\- ]{2,24})\s*\n?(.*)$", text, re.S)
-        if m and m.group(2).strip():
-            text = m.group(2).strip()
-        return text
+        # Parse the boundary before stripping tags. A greedy language-name match
+        # otherwise consumes most of a short Chinese or English command.
+        _, marker, body = text.partition("<asr_text>")
+        if marker:
+            return body.strip()
+        return re.sub(r"^language[ \t]+[A-Za-z\u4e00-\u9fff\- ]{2,24}\r?\n",
+                      "", text, count=1, flags=re.I).strip()
 
     @staticmethod
     def _wav_bytes(samples):
@@ -498,6 +499,38 @@ class VulkanASR:
                 pass
 
 
+def _wav_chunks(w, chunk_size):
+    """Stream PCM16 WAV in fixed 16 kHz blocks, including one second to flush the VAD."""
+    if w.getsampwidth() != 2:
+        raise ValueError("expected 16-bit PCM WAV")
+    frames, channels, rate = w.getnframes(), w.getnchannels(), w.getframerate()
+    count = frames * 16000 // rate
+    # Same global grid as np.linspace(0, frames - 1, count), including across blocks.
+    scale = (frames - 1) / max(1, count - 1)
+    for start in range(0, count + 16000, chunk_size):
+        n = min(chunk_size, count - start)
+        chunk = np.zeros(chunk_size, dtype=np.float32)
+        if n > 0:
+            if rate == 16000:
+                first, length = start, n
+            else:
+                positions = np.arange(start, start + n, dtype=np.float64) * scale
+                first = int(positions[0])
+                length = min(frames, int(positions[-1]) + 2) - first
+                w.setpos(first)
+            samples = np.frombuffer(w.readframes(length), dtype="<i2")
+            if samples.size != length * channels:
+                raise ValueError("truncated PCM WAV")
+            samples = samples.astype(np.float32) / 32768.0
+            if channels > 1:
+                samples = samples.reshape(-1, channels).mean(axis=1)
+            if rate == 16000:
+                chunk[:n] = samples
+            else:
+                chunk[:n] = np.interp(positions - first, np.arange(length), samples)
+        yield chunk
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="", help="SenseVoice model.int8.onnx (sensevoice engine only)")
@@ -519,11 +552,13 @@ def main():
     args = ap.parse_args()
 
     import onnxruntime as ort
-    import sounddevice as sd
-
-    vad_sess = ort.InferenceSession(args.vad, providers=["CPUExecutionProvider"])
+    # One tiny, serial inference every 32 ms. Avoid a spinning pool on the desktop.
+    vad_options = ort.SessionOptions()
+    vad_options.intra_op_num_threads = 1
+    vad_options.inter_op_num_threads = 1
+    vad_sess = ort.InferenceSession(args.vad, sess_options=vad_options, providers=["CPUExecutionProvider"])
     vad_state = np.zeros((2, 1, 128), dtype=np.float32)
-    vad_ctx = np.zeros(64, dtype=np.float32)  # Silero v5 needs 64-sample context + 512 new samples (576)
+    vad_input = np.zeros((1, 64 + 512), dtype=np.float32)
     sr_arr = np.array(16000, dtype=np.int64)
 
     recognizer = None
@@ -635,7 +670,8 @@ def main():
         emit({"event": "model_loaded", "load_ms": 0, "mode": "cloud"})
 
     audio_q = queue.Queue(maxsize=400)
-    asr_q = queue.Queue()
+    wav_mode = bool(args.wav)
+    asr_q = queue.Queue(maxsize=2 if wav_mode else 0)
 
     def audio_cb(indata, frames, time_info, status):
         try:
@@ -748,30 +784,14 @@ def main():
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
 
-    wav_mode = bool(args.wav)
     stream = None
+    wav_reader = None
     if wav_mode:
         try:
-            w = wave.open(args.wav, "rb")
-            sr0 = w.getframerate()
-            ch = w.getnchannels()
-            raw = w.readframes(w.getnframes())
-            w.close()
-            data = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-            if ch > 1:
-                data = data.reshape(-1, ch).mean(axis=1)
-            if sr0 != 16000:
-                n = int(len(data) * 16000 / sr0)
-                data = np.interp(np.linspace(0, len(data) - 1, n), np.arange(len(data)), data).astype(np.float32)
-            data = np.concatenate([data, np.zeros(16000, dtype=np.float32)])  # trailing silence to flush the last segment
-            for i in range(0, len(data), CHUNK):
-                c = data[i:i + CHUNK]
-                if len(c) < CHUNK:
-                    c = np.pad(c, (0, CHUNK - len(c)))
-                audio_q.put_nowait(c)
-            audio_q.put_nowait(None)
+            wav_reader = wave.open(args.wav, "rb")
+            chunks = _wav_chunks(wav_reader, CHUNK)
             emit({"event": "ready", "device": "wav"})
-        except Exception as e:  # noqa
+        except Exception as e:
             emit({"event": "error", "error": "wav_open: " + str(e)})
             return
     else:
@@ -779,6 +799,7 @@ def main():
             emit({"event": "wait_mute", "ms": args.mute_ms})
             time.sleep(args.mute_ms / 1000.0)
         try:
+            import sounddevice as sd
             stream_kwargs = dict(samplerate=16000, channels=1, dtype="float32", blocksize=CHUNK, callback=audio_cb)
             if args.device:
                 stream_kwargs["device"] = args.device
@@ -796,7 +817,10 @@ def main():
             if os.getppid() != parent_pid:
                 break
             try:
-                chunk = audio_q.get(timeout=0.5)
+                chunk = next(chunks, None) if wav_mode else audio_q.get(timeout=0.5)
+            except (wave.Error, OSError, ValueError, EOFError) as e:
+                emit({"event": "error", "error": "wav_read: " + str(e)})
+                break
             except queue.Empty:
                 # 宿主(DSDiveX)异常退出时自动结束，避免孤儿进程继续占用麦克风
                 if os.getppid() != parent_pid:
@@ -811,9 +835,9 @@ def main():
 
             # Silero VAD v5 onnx: input = [batch, 576] (64 ctx + 512 chunk), state [2, batch, 128]
             try:
-                x = np.concatenate([vad_ctx, chunk])[None, :]
-                out, vad_state = vad_sess.run(None, {"input": x, "state": vad_state, "sr": sr_arr})
-                vad_ctx = chunk[-64:].copy()
+                vad_input[0, 64:] = chunk
+                out, vad_state = vad_sess.run(None, {"input": vad_input, "state": vad_state, "sr": sr_arr})
+                vad_input[0, :64] = chunk[-64:]
                 prob = float(out[0][0])
             except Exception:
                 prob = 0.0
@@ -860,6 +884,14 @@ def main():
                     if speech_ms >= MIN_SPEECH_MS:
                         if cloud_mode:
                             emit({"event": "segment", "wav_b64": samples_to_wav_b64(samples), "dur_ms": dur_ms})
+                        elif wav_mode:
+                            # Offline processing can wait for a slow decoder without losing audio.
+                            while not stopped and os.getppid() == parent_pid:
+                                try:
+                                    asr_q.put((samples, dur_ms), timeout=0.5)
+                                    break
+                                except queue.Full:
+                                    continue
                         elif asr_q.qsize() >= 2:
                             # 识别跟不上说话速度：丢掉这一句，避免音频在队列里无限堆积
                             emit({"event": "dropped", "dur_ms": dur_ms, "queued": asr_q.qsize()})
@@ -898,7 +930,14 @@ def main():
                 stream.stop(); stream.close()
             except Exception:
                 pass
-        asr_q.put(None)
+        if wav_reader is not None:
+            wav_reader.close()
+        # Do not block shutdown on a full offline queue after cancellation.
+        if not cloud_mode:
+            try:
+                asr_q.put(None, timeout=0.5 if stopped else 30)
+            except queue.Full:
+                emit({"event": "error", "error": "asr_queue_timeout"})
         closing.set()
         if not cloud_mode:
             # 先等 ASR 线程把队列里最后一句识别完，再关闭 llama-server（否则会打断正在进行的请求）
