@@ -34,6 +34,32 @@ try {
   Write-Host "[pkg] host exe: $($vi.FileDescription) $($vi.FileVersion)"
 } catch {}
 
+# 1b) brand the exe: replace the default Electron icon + version info
+#     (CompanyName = FangKuaiAAA; rcedit is vendored at scripts\bin\rcedit-x64.exe, MIT licensed)
+$Company = "FangKuaiAAA"
+$Ico = Join-Path $Root "assets\icons\app.ico"
+$Rcedit = Join-Path $Root "scripts\bin\rcedit-x64.exe"
+if ((Test-Path $Ico) -and (Test-Path $Rcedit)) {
+  try {
+    & $Rcedit $exe `
+      --set-icon $Ico `
+      --set-version-string "CompanyName" $Company `
+      --set-version-string "ProductName" $Name `
+      --set-version-string "FileDescription" "$Name - AI desktop agent" `
+      --set-version-string "InternalName" $Name `
+      --set-version-string "OriginalFilename" "$Name.exe" `
+      --set-version-string "LegalCopyright" "Copyright (c) $Company" `
+      --set-file-version $Version `
+      --set-product-version $Version | Out-Null
+    $vi2 = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
+    Write-Host "[pkg] branded exe: Company=$($vi2.CompanyName) Product=$($vi2.ProductName) Desc=$($vi2.FileDescription) Ver=$($vi2.FileVersion)"
+  } catch {
+    Write-Warning "rcedit branding failed: $_"
+  }
+} else {
+  Write-Warning "icon ($Ico) or rcedit ($Rcedit) missing - exe keeps the default Electron icon/version info"
+}
+
 # 2) app resources: plain directory (so native/win/helper.py and native/llama-vulkan stay visible)
 $Res = Join-Path $Out "resources"
 $AppRes = Join-Path $Res "app"

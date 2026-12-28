@@ -16,7 +16,20 @@ const { buildHotwords, HOTWORD_LIMIT } = require('./lib/hotwords');
 const { Agent, DEFAULT_TASK_PROMPT } = require('./lib/agent');
 const platform = require('./lib/platform');
 
+// 单实例锁：Windows 上托盘图标属于「进程」——若多个实例同时启动（重复双击 / 登录自启 + 手动启动），
+// 每个实例都会 createTray() 一次，托盘区会堆出几十个相同的图标（旧实例从未退出，甚至关窗后仍驻留）。
+// 拿不到锁的第二个实例立即退出；已有实例收到 second-instance 时把主窗口带到前台。
+if (!app.requestSingleInstanceLock()) {
+  try { app.quit(); } catch (_) {}
+  process.exit(0);
+}
+app.on('second-instance', () => {
+  try { ensureDock(); openSettingsWindow(); } catch (_) {}
+});
+
 const IND = 310;
+// 应用窗口 / 任务栏图标（Windows 用多尺寸 ico，mac/开发态用 png；打包后 exe 本身也写入了同名 ico）
+const APP_ICON = path.join(__dirname, 'assets', 'icons', platform.isWin ? 'app.ico' : 'app-icon-512.png');
 
 const DEFAULT_CFG = {
   apiKey: '',
@@ -303,6 +316,7 @@ function openSettingsWindow() {
   settingsWin = new BrowserWindow({
     width: 1040, height: 760, minWidth: 900, minHeight: 580,
     title: 'DSDiveX',
+    icon: APP_ICON,
     backgroundColor: '#0a0c12',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
@@ -348,15 +362,36 @@ function updateTrayMenu() {
 }
 
 function createTray() {
+  if (tray && !tray.isDestroyed()) return; // 只创建一个托盘图标（重复调用不会叠加）
   try {
-    // 菜单栏图标：四向箭头模板图（Template 自动适配深浅色菜单栏）
+    // 菜单栏图标：macOS 用四向箭头模板图（Template 自动适配深浅色菜单栏）；
+    // Windows 托盘用彩色应用图标（模板图是 18px 黑白透明图，在任务栏通知区里几乎看不清/变空白）
     let img = nativeImage.createEmpty();
-    for (const p of [path.join(__dirname, 'assets', 'icons', 'tray-arrowTemplate.png'), path.join(__dirname, 'assets', 'icons', 'tray-arrowTemplate@2x.png')]) {
-      try { if (fs.existsSync(p)) { const i = nativeImage.createFromPath(p); if (!i.isEmpty()) { img = i; break; } } } catch (_) {}
+    const iconDir = path.join(__dirname, 'assets', 'icons');
+    const candidates = platform.isWin
+      ? ['tray-win.png', 'app-icon-512.png']
+      : ['tray-arrowTemplate.png', 'tray-arrowTemplate@2x.png'];
+    for (const name of candidates) {
+      const p = path.join(iconDir, name);
+      try {
+        if (!fs.existsSync(p)) continue;
+        const i = nativeImage.createFromPath(p);
+        if (i.isEmpty()) continue;
+        img = platform.isWin && name === 'app-icon-512.png' ? i.resize({ width: 32, height: 32, quality: 'best' }) : i;
+        if (platform.isMac) img.setTemplateImage(true);
+        break;
+      } catch (_) {}
     }
-    if (!img.isEmpty()) { try { if (platform.isMac) img.setTemplateImage(true); } catch (_) {} }
+    if (img.isEmpty()) {
+      // 缺图标时退回内置应用图标（避免 Tray(空图) 在通知区留下空白占位）
+      img = nativeImage.createFromPath(path.join(__dirname, 'assets', 'icons', 'app-icon-512.png'));
+      if (img.isEmpty()) return;
+      img = img.resize({ width: platform.isWin ? 32 : 18, height: platform.isWin ? 32 : 18, quality: 'best' });
+      if (platform.isMac) img.setTemplateImage(true);
+    }
     tray = new Tray(img);
     tray.on('click', () => openSettingsWindow());
+    tray.on('double-click', () => openSettingsWindow());
     updateTrayMenu();
   } catch (e) { console.error('tray create failed', e); }
 }
@@ -366,6 +401,7 @@ function openPermissionsWindow(force) {
   permWin = new BrowserWindow({
     width: 600, height: 470, resizable: false, minimizable: false, maximizable: false,
     title: 'DSDiveX · 权限检查',
+    icon: APP_ICON,
     backgroundColor: '#0a0c12',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
@@ -410,6 +446,22 @@ async function requestPerm(which) {
 }
 
 // ---------- 服务生命周期（主窗口顶部「启动服务 / 停止服务」） ----------
+// 覆盖层置顶守护（仅 Windows）：任务栏 Shell_TrayWnd 也是置顶窗口，且会在本进程新建其它置顶窗口
+// （如顶部指示窗）或任务栏自身刷新时重新排到置顶带最前，把光边压到任务栏下面（底部被遮住）。
+// 服务运行期间每秒把可见的光边 / 指示窗 / 标注层重新提到置顶带最前（moveTop，不抢焦点）。
+let overlayKeeper = null;
+function raiseOverlays() {
+  try { if (glow && Array.isArray(glow.recs)) for (const r of glow.recs) platform.raiseOverlay(r.win); } catch (_) {}
+  try { platform.raiseOverlay(indicatorWin); } catch (_) {}
+  try { if (annotation && annotation.win) platform.raiseOverlay(annotation.win); } catch (_) {}
+}
+function startOverlayKeeper() {
+  if (!platform.isWin || overlayKeeper) return;
+  overlayKeeper = setInterval(raiseOverlays, 1000);
+}
+function stopOverlayKeeper() {
+  if (overlayKeeper) { clearInterval(overlayKeeper); overlayKeeper = null; }
+}
 function initAgent() {
   if (agent) return agent;
   agent = new Agent({
@@ -462,6 +514,9 @@ async function startService() {
     glow.create();
     glow.show();
     createIndicatorWindow();
+    // 指示窗是后创建的置顶窗口：会把任务栏顶到光边之上，这里立刻把光边重新提回置顶带最前，并启动守护
+    raiseOverlays();
+    startOverlayKeeper();
     // Agent 就绪
     initAgent();
     agent.updateConfig(cfg);
@@ -498,6 +553,7 @@ async function stopService() {
   console.log('[service] 停止服务…');
   serviceOn = false;
   voiceStartSeq++;
+  stopOverlayKeeper();
   if (voiceRestartTimer) { clearTimeout(voiceRestartTimer); voiceRestartTimer = null; }
   try { if (voice) voice.stop(); } catch (_) {}
   lastVoiceState = { state: 'off', message: '服务已停止' };
@@ -591,6 +647,7 @@ function setupIpc() {
 }
 
 app.whenReady().then(async () => {
+  if (platform.isWin) { try { app.setAppUserModelId('com.fangkuai.dsdivex'); } catch (_) {} }
   loadCfg();
   // 启动时只显示主窗口；不创建光边/指示窗，不启动语音模型与 Agent，等用户点「启动服务」。
   const mcStart = checkLocalModels();
@@ -676,6 +733,7 @@ app.on('window-all-closed', () => {
 });
 app.on('activate', () => { ensureDock(); openSettingsWindow(); });
 app.on('before-quit', () => {
+  stopOverlayKeeper();
   try { if (voice) voice.stop(); } catch (_) {}
   try { if (agent) agent.stop(); } catch (_) {}
   try { if (annotation) annotation.destroy(); } catch (_) {}

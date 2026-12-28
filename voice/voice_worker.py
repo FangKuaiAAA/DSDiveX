@@ -31,6 +31,18 @@ import wave
 
 import numpy as np
 
+# Windows 下 stdout 接管道时默认编码是系统 ANSI 代码页（简体中文 Windows 为 cp936/GBK），
+# 而 Node 侧按 UTF-8 解码：不强制 UTF-8 的话，转写出的中文文本写到管道就成了乱码
+# （模型输出本身正常，界面显示的状态区文本却是乱码）。显式固定 UTF-8。
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+except Exception:
+    pass
+try:
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")

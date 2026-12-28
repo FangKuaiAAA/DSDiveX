@@ -18,6 +18,7 @@ import gc
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -323,6 +324,18 @@ def front_info():
     pid = wt.DWORD(0)
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     bundle, _p, name = proc_bundle(pid.value)
+    if bundle == "applicationframehost":
+        # UWP 窗口宿主：前台实际是 ApplicationFrameHost，真正的应用进程是子 CoreWindow
+        try:
+            child = user32.FindWindowExW(hwnd, None, "Windows.UI.Core.CoreWindow", None)
+            if child:
+                cpid = wt.DWORD(0)
+                user32.GetWindowThreadProcessId(child, ctypes.byref(cpid))
+                cb2, _p2, cn = proc_bundle(cpid.value)
+                if cb2:
+                    bundle, name = cb2, cn
+        except Exception:
+            pass
     return {"pid": int(pid.value), "name": name, "bundle": bundle}, hwnd
 
 
@@ -487,17 +500,46 @@ def _norm_frame_rect(x, y, w, h):
     return _norm_rect(x, y, w, h)
 
 
-def _running_from_windows(wins, front_pid, limit=60):
+def _is_uwp_hosted(hwnd):
+    try:
+        return (_win_class(hwnd) or "").lower() == "applicationframewindow"
+    except Exception:
+        return False
+
+
+def _win_group_key(w):
+    """同一 App 的窗口分组键。UWP 应用（计算器/设置/照片…）的顶层窗口都寄宿在同一个
+    ApplicationFrameHost 进程里（同一个 pid），按 pid 分组会把它们当成同一个 App
+    （dock quit 计算器 会误匹配成设置并连带关掉设置，还 taskkill 宿主进程）；
+    _collect_windows 已把 UWP 窗口按子 CoreWindow 归因到真实应用（bundle），按 bundle 分组即可。"""
+    b = (w.get("bundle") or "").strip().lower()
+    if b and b != "applicationframehost":
+        return ("b", b)
+    return ("p", w.get("pid"))
+
+
+def _running_from_windows(wins, front_pid, limit=60, front_bundle=""):
     running = []
-    seen = set()
+    groups = {}
+    order = []
+    fb = (front_bundle or "").strip().lower()
     for w in wins:
-        if w["pid"] in seen:
-            continue
-        seen.add(w["pid"])
-        has_win = any((not ww["minimized"]) for ww in wins if ww["pid"] == w["pid"])
+        k = _win_group_key(w)
+        if k not in groups:
+            groups[k] = []
+            order.append(k)
+        groups[k].append(w)
+    for k in order:
+        ws = groups[k]
+        w0 = ws[0]
+        if fb:
+            active = (w0.get("bundle") or "").strip().lower() == fb
+        else:
+            active = w0["pid"] == front_pid
+        has_win = any((not ww["minimized"]) for ww in ws)
         running.append({
-            "pid": w["pid"], "name": w["app"], "bundle": w["bundle"],
-            "active": w["pid"] == front_pid, "hidden": False, "hasWin": has_win,
+            "pid": w0["pid"], "name": w0["app"], "bundle": w0["bundle"],
+            "active": active, "hidden": False, "hasWin": has_win,
         })
         if len(running) >= limit:
             break
@@ -550,8 +592,15 @@ def _scan_lnk_dir(root, shell, out, seen):
                 if shell is not None:
                     try:
                         sc = shell.CreateShortcut(full)
-                        target = (sc.TargetPath or "").strip()
-                        desc = (sc.Description or "").strip()
+                        try:
+                            target = (sc.TargetPath or "").strip()
+                            desc = (sc.Description or "").strip()
+                        except Exception:
+                            # comtypes 没有 WshShortcut 类型库时返回裸 IDispatch，用动态分发读属性
+                            import comtypes.client.dynamic as _cdyn
+                            dsc = _cdyn.Dispatch(sc)
+                            target = (dsc.TargetPath or "").strip()
+                            desc = (dsc.Description or "").strip()
                     except Exception:
                         target = ""
                 tl = target.lower()
@@ -600,18 +649,106 @@ def installed_apps():
 
 
 def _query_variants(q):
+    """把用户/模型写的 App 名归一成候选查询词（原词 + 别名）。
+
+    注意：别名表里很多是短英文词（如 code / qq / wt），只能在查询里作为「完整单词」出现时
+    才扩展，否则 "OpenCode" 里含 "code" 会命中别名 code，进而匹配到
+    "Flash 8 Video Encoder"（encoder 里也有 code 子串）。中文别名按子串扩展（中文没有空格分词）。
+    """
     q = (q or "").strip().strip('"“”\'')
     if not q:
         return []
-    low = q.lower()
+    low = q.lower().strip()
+    # 容忍模型把动词带进 App 名里（如 "打开微信" / "启动 记事本"）
+    for verb in ("打开", "启动", "运行", "切换至", "切换到", "切到", "open "):
+        if low.startswith(verb) and len(low) > len(verb):
+            low = low[len(verb):].strip()
+            break
     vs = [low]
     if low in ALIASES:
-        vs.append(ALIASES[low])
-    # also try alias-dict keys contained in query (e.g. "打开记事本")
+        a = ALIASES[low]
+        if a not in vs:
+            vs.append(a)
     for k, v in ALIASES.items():
-        if k in low and v not in vs:
+        if k == low or v in vs:
+            continue
+        if re.search(r"[\u4e00-\u9fff]", k):
+            if k in low:
+                vs.append(v)
+        elif re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", low):
             vs.append(v)
     return vs
+
+
+def _tokens(s):
+    return re.findall(r"[a-z0-9]+|[\u4e00-\u9fff]+", (s or "").lower())
+
+
+def _score_one(q, text):
+    """查询词与一个名字的匹配分（0 不匹配，100 完全相等）。ASCII 按整词/词元比较，
+    避免 "code" 命中 "encoder" 这类子串误配；中文按子串匹配。"""
+    if not q or not text:
+        return 0
+    q = q.strip().lower()
+    t = str(text).strip().lower()
+    if not q or not t:
+        return 0
+    qc, tc = q.replace(" ", ""), t.replace(" ", "")
+    if q == t or qc == tc:
+        return 100
+    if re.search(r"[\u4e00-\u9fff]", q):
+        if q in t:
+            return 75 if t.startswith(q) else 65
+        return 0
+    qt, tt = _tokens(q), _tokens(t)
+    if not qt or not tt:
+        return 0
+    if set(qt) <= set(tt):
+        return 88 if len(qt) > 1 else 82
+    if set(tt) <= set(qt):
+        return 76
+    return 0
+
+
+def _score_names(qs, names):
+    best = 0
+    for q in qs:
+        for nm in names:
+            s = _score_one(q, nm)
+            if s > best:
+                best = s
+    return best
+
+
+def _app_names(a):
+    names = []
+    for k in ("name", "alias", "bundle"):
+        v = (a.get(k) or "").strip().lower()
+        if v and v not in names:
+            names.append(v)
+    tgt = (a.get("target") or "").strip()
+    if tgt:
+        base = os.path.splitext(os.path.basename(tgt.replace("\\", "/")))[0].lower()
+        if base and base not in names:
+            names.append(base)
+    return names
+
+
+def _resolve_installed(name):
+    """在已安装 App 列表里按匹配分选最合适的一项，返回 (app, score)。"""
+    qs = _query_variants(name)
+    if not qs:
+        return None, 0
+    best = None
+    best_key = None
+    for idx, a in enumerate(installed_apps()):
+        sc = _score_names(qs, _app_names(a))
+        if not sc:
+            continue
+        key = (-sc, len(a.get("name") or ""), idx)
+        if best_key is None or key < best_key:
+            best, best_key = a, key
+    return best, (-best_key[0] if best_key else 0)
 
 
 def _match_running_app(query, wins=None):
@@ -622,28 +759,27 @@ def _match_running_app(query, wins=None):
         wins = _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"])
     by_pid = {}
     for w in wins:
-        by_pid.setdefault(w["pid"], []).append(w)
+        by_pid.setdefault(_win_group_key(w), []).append(w)
     # exact / contains on app name, bundle, title
     best = None
-    for pid, ws in by_pid.items():
+    for _key, ws in by_pid.items():
+        if _key[0] == "b" and _key[1] == "applicationframehost":
+            continue  # 未归因的 UWP 宿主框（CoreWindow 尚未就绪），不当作可匹配的 App
         app = ws[0]["app"]
         bundle = ws[0]["bundle"]
         title = " ".join(w["title"] for w in ws)
-        al = app.lower()
-        bl = bundle.lower()
-        tl = title.lower()
-        score = 0
-        for q in qs:
-            if q == al or q == bl:
-                score = max(score, 100)
-            elif al and (q in al or al in q):
-                score = max(score, 80)
-            elif bl and (q == bl or q in bl or bl in q):
-                score = max(score, 70)
-            elif tl and q in tl:
-                score = max(score, 40)
-        if score and (best is None or score > best[0]):
-            best = (score, pid, ws)
+        ac = (app or "").strip().lower()
+        bc = (bundle or "").strip().lower()
+        tc = title.strip().lower()
+        sc = _score_names(qs, [ac, bc])
+        if not sc and tc:
+            # 标题兜底：中文子串 / 英文整词
+            for q in qs:
+                if _score_one(q, tc):
+                    sc = 40
+                    break
+        if sc and (best is None or sc > best[0]):
+            best = (sc, ws[0]["pid"], ws)
     if best:
         return {"pid": best[1], "windows": best[2], "name": best[2][0]["app"], "bundle": best[2][0]["bundle"]}
     return None
@@ -681,10 +817,12 @@ def _wait_for_new_window(query, pid_hint=None, timeout=4.0):
                 if w["pid"] == pid_hint:
                     return w
         for w in wins:
-            al, bl, tl = w["app"].lower(), w["bundle"].lower(), (w["title"] or "").lower()
-            for q in qs:
-                if q and (q in al or q == bl or q in tl or (al and al in q)):
-                    return w
+            # UWP 刚启动时先出现 ApplicationFrameHost 的宿主框，CoreWindow 子窗口稍后才就绪：
+            # 此时窗口还没归因到真实应用（bundle=applicationframehost），先跳过、等下一轮再匹配
+            if (w.get("bundle") or "").lower() == "applicationframehost":
+                continue
+            if _score_names(qs, [w["app"], w["bundle"], w["title"] or ""]):
+                return w
         time.sleep(0.12)
     return None
 
@@ -838,7 +976,7 @@ VK = {
     "alt": 0x12, "option": 0x12, "opt": 0x12, "pause": 0x13, "capslock": 0x14, "esc": 0x1B, "escape": 0x1B,
     "space": 0x20, "pageup": 0x21, "pgup": 0x21, "pagedown": 0x22, "pgdn": 0x22, "end": 0x23, "home": 0x24,
     "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "insert": 0x2D, "ins": 0x2D,
-    "delete": 0x08, "del": 0x2E, "forwarddelete": 0x2E,
+    "delete": 0x2E, "del": 0x2E, "forwarddelete": 0x2E,
     "lwin": 0x5B, "win": 0x5B, "cmd": 0x5B, "super": 0x5B,
     "minus": 0xBD, "equal": 0xBB, "comma": 0xBC, "period": 0xBE, "slash": 0xBF, "backslash": 0xDC,
     "semicolon": 0xBA, "quote": 0xDE, "backquote": 0xC0, "lbracket": 0xDB, "rbracket": 0xDD,
@@ -1137,7 +1275,7 @@ def quick_app_state():
     windows = []
     for w in onscreen[:40]:
         windows.append({"id": w["id"], "app": w["app"], "title": (w["title"] or "")[:60], "pid": w["pid"]})
-    running = _running_from_windows(wins, front["pid"], limit=60)
+    running = _running_from_windows(wins, front["pid"], limit=60, front_bundle=front.get("bundle", ""))
     return {"front": front, "running": running, "windows": windows, "ts_ms": now_ms()}
 
 
@@ -1224,7 +1362,8 @@ def _grab_thumb():
     bmp = gdi32.CreateCompatibleBitmap(hdc, tw, th)
     old = gdi32.SelectObject(mem, bmp)
     try:
-        gdi32.SetStretchBltMode(mem, 3)  # HALFTONE        gdi32.StretchBlt(mem, 0, 0, tw, th, hdc, 0, 0, sw, sh, SRCCOPY_CAPTURE)
+        gdi32.SetStretchBltMode(mem, 3)  # HALFTONE
+        gdi32.StretchBlt(mem, 0, 0, tw, th, hdc, 0, 0, sw, sh, SRCCOPY_CAPTURE)
         class BMIH(ctypes.Structure):
             _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG), ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
                         ("biBitCount", wt.WORD), ("biCompression", wt.DWORD), ("biSizeImage", wt.DWORD),
@@ -1660,10 +1799,10 @@ def do_sysinfo(_obj):
         r = _norm_rect(w["x"], w["y"], w["w"], w["h"], sw, sh)
         windows.append({
             "id": w["id"], "app": w["app"], "title": (w["title"] or "")[:60],
-            "x": r["x"], "y": r["y"], "w": r["w"], "h": r["h"], "focused": w["pid"] == front["pid"],
+            "x": r["x"], "y": r["y"], "w": r["w"], "h": r["h"], "focused": w["id"] == _fh,
         })
     running = []
-    for r in _running_from_windows(wins, front["pid"], limit=20):
+    for r in _running_from_windows(wins, front["pid"], limit=20, front_bundle=front.get("bundle", "")):
         item = dict(r)
         item["dock"] = True
         item["menubar"] = False
@@ -1720,19 +1859,14 @@ def do_open_app(obj):
                     "new_window": False, "restored_window": restored,
                     "elapsed_ms": int(round((time.time() - t0) * 1000)),
                     "window": {"id": main_w["id"], "title": main_w["title"]}}
-        # not running: resolve from installed apps
+        # not running: resolve from installed apps (scored match: exact > word/token match > CJK substring)
         qs = _query_variants(name)
         target = ""
         disp = ""
-        for a in installed_apps():
-            al = a["name"].lower()
-            for q in qs:
-                if q and (q == al or q == a.get("alias", "").lower() or q in al or al in q):
-                    target = a.get("target") or a.get("path") or ""
-                    disp = a["name"]
-                    break
-            if target:
-                break
+        best_app, _best_score = _resolve_installed(name)
+        if best_app is not None:
+            target = best_app.get("target") or best_app.get("path") or ""
+            disp = best_app["name"]
         if not target:
             for q in qs:
                 exe = q if q.lower().endswith(".exe") else (q + ".exe")
@@ -1782,11 +1916,15 @@ def do_dock(obj):
         wins = _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"], limit=80)
         apps = []
         seen = set()
+        fb = (front.get("bundle") or "").strip().lower()
         for w in wins:
-            if w["pid"] in seen:
+            key = _win_group_key(w)
+            if key in seen:
                 continue
-            seen.add(w["pid"])
-            apps.append({"pid": w["pid"], "name": w["app"], "bundle": w["bundle"], "active": w["pid"] == front["pid"], "hidden": False})
+            seen.add(key)
+            apps.append({"pid": w["pid"], "name": w["app"], "bundle": w["bundle"],
+                         "active": ((w.get("bundle") or "").strip().lower() == fb) if fb else (w["pid"] == front["pid"]),
+                         "hidden": False})
         return {"ok": True, "apps": apps[:20]}
     if not name:
         return {"ok": False, "error": "app_not_running"}
@@ -1801,23 +1939,37 @@ def do_dock(obj):
         run = _match_running_app(name)
         if not run:
             return {"ok": False, "error": "app_not_running"}
+        key = (_win_group_key(run["windows"][0]) if run["windows"] else None)
         forced = False
         for w in run["windows"]:
             user32.PostMessageW(w["id"], 0x0010, 0, 0)  # WM_CLOSE
         deadline = time.time() + 1.0
+        alive = []
         while time.time() < deadline:
-            alive = [w for w in _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"], limit=80) if w["pid"] == run["pid"]]
+            alive = [w for w in _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"], limit=80) if _win_group_key(w) == key]
             if not alive:
                 break
             time.sleep(0.1)
-        else:
-            try:
-                subprocess.run(["taskkill", "/PID", str(run["pid"]), "/F"], capture_output=True, timeout=3,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                forced = True
-            except Exception:
-                pass
-        return {"ok": True, "name": run["name"], "terminated": True, "forced": forced}
+        if alive:
+            # 兜底强制结束：UWP 窗口寄宿在共享的 ApplicationFrameHost 里，按宿主 pid taskkill
+            # 会连带杀掉其它 UWP 应用（设置/计算器…），因此只对普通 Win32 应用按 pid 强杀；
+            # UWP 再发一次 WM_CLOSE / SC_CLOSE，并以窗口是否真的消失判断结果。
+            is_uwp = _is_uwp_hosted(alive[0]["id"])
+            if is_uwp:
+                for w in alive:
+                    user32.PostMessageW(w["id"], 0x0010, 0, 0)
+                    user32.PostMessageW(w["id"], 0x0112, 0xF060, 0)
+                time.sleep(0.4)
+            else:
+                try:
+                    subprocess.run(["taskkill", "/PID", str(run["pid"]), "/F"], capture_output=True, timeout=3,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    forced = True
+                except Exception:
+                    pass
+                time.sleep(0.25)
+            alive = [w for w in _collect_windows(include_minimized=True, exclude_pid=-1, exclude_owners=["Electron", "DSDiveX"], limit=80) if _win_group_key(w) == key]
+        return {"ok": True, "name": run["name"], "terminated": not alive, "forced": forced}
     return {"ok": False, "error": "unknown_action"}
 
 
@@ -1895,18 +2047,19 @@ def do_win(obj):
         return {"ok": True, "windows": out[:30]}
     if action == "restore":
         t = _find_window_target(entries, obj)
-        pids = set()
+        targets = []
         if t:
-            pids.add(t["pid"])
+            tk = _win_group_key(t)
+            targets = [w for w in entries if _win_group_key(w) == tk]
         elif obj.get("app"):
             run = _match_running_app(str(obj.get("app")), entries)
             if run:
-                pids.add(run["pid"])
-        if not pids:
+                targets = run["windows"]
+        if not targets:
             return {"ok": False, "error": "window_or_app_not_found"}
         n = 0
-        for w in entries:
-            if w["pid"] in pids and w["minimized"]:
+        for w in targets:
+            if w["minimized"]:
                 user32.ShowWindow(w["id"], 9)  # SW_RESTORE
                 n += 1
         time.sleep(0.12)
@@ -1926,9 +2079,11 @@ def do_win(obj):
             time.sleep(0.1)
             return {"ok": True, "wid": wid}
         if action == "close":
-            ok = bool(user32.PostMessageW(wid, 0x0010, 0, 0))
+            ok = bool(user32.PostMessageW(wid, 0x0010, 0, 0))  # WM_CLOSE
+            if not ok:
+                ok = bool(user32.PostMessageW(wid, 0x0112, 0xF060, 0))  # WM_SYSCOMMAND / SC_CLOSE 兜底
             time.sleep(0.15)
-            return {"ok": bool(ok), "wid": wid, "method": "close_button"}
+            return {"ok": bool(ok), "wid": wid, "method": "wm_close"}
         if action in ("fill", "maximize", "tile"):
             if user32.IsIconic(wid):
                 user32.ShowWindow(wid, 9)
@@ -1961,30 +2116,90 @@ def do_win(obj):
         return {"ok": False, "error": "win_failed: %s" % e}
 
 
+SEARCH_BUNDLES = {"searchapp", "searchhost", "searchui", "searchwindow", "searchprotocolhost"}
+SEARCH_TITLES = ("搜索", "search", "windows search", "搜索框")
+
+
+def _search_ui_focused():
+    """前台窗口是否是 Windows 搜索面板（Win+S 的搜索框所在窗口）。
+    不同 Windows 版本进程名不同（SearchApp / SearchHost / SearchUI），标题为「搜索」/「Search」；
+    旧版/某些系统上搜索面板由 ShellExperienceHost 承载。"""
+    front, hwnd = front_info()
+    b = (front.get("bundle") or "").lower()
+    if b in SEARCH_BUNDLES:
+        return True
+    if hwnd:
+        title = (_win_title(hwnd) or "").strip().lower()
+        if b == "shellexperiencehost" and any(t in title for t in SEARCH_TITLES):
+            return True
+    return False
+
+
 def do_spotlight(obj):
     query = str(obj.get("query") or "").strip().strip('"“”')
     t0 = time.time()
     with _action_lock:
-        # Win+S opens Windows Search
+        # Win+S opens Windows Search; wait for the search UI to actually take the foreground
+        # before typing — otherwise the text would be pasted into whatever app was focused before.
         _tap_key(ord("S"), [0x5B])
-        time.sleep(0.4)
+        deadline = time.time() + 2.5
+        focused = False
+        while time.time() < deadline:
+            if _search_ui_focused():
+                focused = True
+                break
+            time.sleep(0.06)
+        if not focused:
+            return {"ok": False, "error": "spotlight_not_focused", "query": query,
+                    "elapsed_ms": int(round((time.time() - t0) * 1000))}
         if query:
+            time.sleep(0.08)
             _send_unicode_text(query)
             time.sleep(0.15)
+            if not _search_ui_focused():
+                return {"ok": False, "error": "spotlight_input_failed", "query": query,
+                        "elapsed_ms": int(round((time.time() - t0) * 1000))}
     return {"ok": True, "query": query, "enter": False, "input": "sendinput", "backspace": 0,
             "prev_value": "", "after_clear": False, "focused": True, "visible": True,
             "elapsed_ms": int(round((time.time() - t0) * 1000))}
+
+
+def _cc_is_open():
+    """操作中心 / 快速设置（Win+A 弹出面板）当前是否打开：
+    面板出现时前台通常是 ShellExperienceHost（Windows Shell Experience Host），
+    或一个标题为「操作中心/快速设置/通知」的 XAML 宿主窗口。"""
+    front, hwnd = front_info()
+    b = (front.get("bundle") or "").lower()
+    if b == "shellexperiencehost":
+        return True
+    if hwnd:
+        cls = (_win_class(hwnd) or "").lower()
+        title = (_win_title(hwnd) or "").strip().lower()
+        if any(k in cls for k in ("xamlexplorer", "desktopwindowxamlsource", "corewindow")):
+            if any(k in title for k in ("操作中心", "快速设置", "通知", "action center", "quick settings", "notifications")):
+                return True
+    return False
 
 
 def do_control_center(obj):
     action = str(obj.get("action") or "open").lower()
     t0 = time.time()
     with _action_lock:
+        was_open = _cc_is_open()
+        if (action == "open" and was_open) or (action == "close" and not was_open):
+            return {"ok": True, "opened": was_open, "already_open": action == "open",
+                    "already_closed": action == "close", "elapsed_ms": int(round((time.time() - t0) * 1000))}
         # Win+A toggles Action Center (Win10) / Quick Settings (Win11)
         _tap_key(ord("A"), [0x5B])
-        time.sleep(0.3)
-    opened = False if action == "close" else True
-    return {"ok": True, "opened": opened, "elapsed_ms": int(round((time.time() - t0) * 1000))}
+        deadline = time.time() + 1.2
+        now_open = was_open
+        while time.time() < deadline:
+            time.sleep(0.08)
+            now_open = _cc_is_open()
+            if now_open != was_open:
+                break
+    return {"ok": True, "opened": bool(now_open), "already_open": False, "already_closed": False,
+            "elapsed_ms": int(round((time.time() - t0) * 1000))}
 
 
 def do_type(obj, base):
@@ -2058,6 +2273,12 @@ def handle_line(line):
 
     def run():
         try:
+            # 每个命令都在新线程里执行：COM/UIA（axtree/axact）与 WScript.Shell（开始菜单 .lnk 解析）
+            # 都要求当前线程先初始化 COM，否则报错「尚未调用 CoInitialize」(0x800401F0)。
+            try:
+                ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+            except Exception:
+                pass
             base = _snapshot_seqs()
             if cmd == "info":
                 res = do_info(obj)
