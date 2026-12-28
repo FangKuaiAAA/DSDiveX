@@ -55,6 +55,7 @@
 
  **利用 DeepSeek 的 LLM 调用关闭思考后响应极快的优势构建。**
 
+## 现支持macOS与Windows（预览）！！
 - 版本：`0.4.1`
 - 平台：
   - **macOS**：Apple Silicon（arm64），Electron 38 + Swift 原生 helper + Python 语音 worker（MLX）
