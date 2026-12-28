@@ -110,3 +110,5 @@ e2 文本 报告.docx
 ```text
 图1=全屏幕(1024x640，左/上边缘 0–1000 归一化刻度；当前鼠标归一化坐标(500,516))。用户指令：用户指令。仔细观察屏幕，输出不超过 7 行的执行计划，每行不超过 10 字；只输出计划，不要解释。
 ```
+
+> Windows 版静态提示词（`winRulesBody` / `execRulesWin`）见 [`SYSTEM_PROMPT_WIN.md`](SYSTEM_PROMPT_WIN.md)。

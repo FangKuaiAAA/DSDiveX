@@ -1,7 +1,7 @@
 # DSDiveX · Native Helper 协议（Helper Protocol v1）
 
 > 适用：`lib/native.js` ↔ `native/helper`（macOS Swift 参考实现，`native/helper.swift`）。
-> Windows helper（`native/helper.exe`，C#/.NET 或 C++）只需实现本文档的协议即可接入，**不需要改 `lib/agent.js` 与提示词**。
+> Windows helper（`native/win/helper.py`，Python 实现；或同名同协议的 `native/helper.exe`）实现本文档的协议即可接入，**不需要改 `lib/agent.js` 与提示词**；Windows 差异见 §6。
 > 协议总原则：**一行一个 JSON**，stdin 发请求、stdout 回响应；macOS 行为是参考实现，字段名与取值必须保持兼容。
 
 ## 1. 传输与调用约定
@@ -156,3 +156,29 @@ e14 StaticText "最近使用" @80,120,120,20
 | 权限 | 恒真返回 + UIPI（前台窗口 elevated）检测 |
 
 > 更完整的移植策略、语音方案、打包与里程碑见 `docs/WINDOWS-PORT.md`。
+
+## 6. Windows 实现补充（`native/win/helper.py`，已落地）
+
+Windows 版 helper 用 Python 实现（`ctypes` 调 Win32 / GDI / DWM，`comtypes` 调 UIAutomation，`pillow` 画刻度/箭头）。
+启动方式由 `lib/platform.js → helperCommand()` 决定：优先 `native/helper.exe`，否则用 `.venv/Scripts/python.exe` 运行
+`native/win/helper.py`（可用 `DSD_HELPER` 直接覆盖）。协议、字段名、事件与 macOS 完全一致，差异如下：
+
+| 项 | macOS 行为 | Windows 实现 / 差异 |
+|---|---|---|
+| `capture` | ScreenCaptureKit，按应用排除自身窗口 | GDI `BitBlt(CAPTUREBLT)` 抓主屏；**无法按应用排除**，改由覆盖层 `setContentProtection(true)`（`WDA_EXCLUDEFROMCAPTURE`）从截图里隐藏；刻度画在**左/下边缘**（提示词已按平台同步）；输出宽 `clamp(round(sw*1152/1264),640,min(sw,1920))`，JPEG q=0.68；鼠标箭头 3 倍放大，尖端补偿 `hw*0.375, hw*0.927` |
+| `type` | CGEvent Unicode | 剪贴板 + `Ctrl+V`（`SendInput`），0.9s 后恢复原剪贴板；`cmd`/`command` 映射为 `Ctrl` |
+| `key` | CGEvent 键码 | `SendInput` `KEYBDINPUT`（vk + `EXTENDEDKEY`）；`cmd+a` 等组合按 Ctrl 解析 |
+| `axtree` | AXUIElement 树 | UIAutomation `ControlViewWalker`：深度 ≤9、≤75 节点、1.1s 时限；行格式 `eN Role "name" val="..." @x,y,w,h flags [acts]`；`axact` 用 `InvokePattern` / `ValuePattern` / `SetFocus`，`press` 失败时兜底点击控件中心 |
+| `status` / `wait_ui` | 帧序号 + AX 通知 + NSWorkspace 序号 | 96×54 缩略图帧差（`StretchBlt`，每 33ms）+ `SetWinEventHook`（UIA 事件 0x8000–0x800F；窗口/前台 0x0003–0x0017）；回执仍为 `confirmed / animating / no_change`，`source` 为 `visual / ax / app / none` |
+| `dock` | Dock / 菜单栏 App | 映射为任务栏/运行中窗口：`list` 列运行窗口，`activate` 用 `SetForegroundWindow`（失败时 `AttachThreadInput` + Alt 解锁），`quit` 用 `WM_CLOSE` / 终止进程 |
+| `spotlight` | 聚焦搜索 | `Win+S` 打开 Windows 搜索 + `SendInput` 写入（不回车）；`control_center` = `Win+A` 快速设置 |
+| `open_app` / `open_finder` | `NSWorkspace.open` / Finder | `ShellExecuteW`；`open_finder` → `explorer.exe /select,<path>`；`win fill/tile/arrange` 以 `SPI_GETWORKAREA` 工作区为边界 |
+| `win minimize` 后再 `win list` | 仍可查到最小化窗口 | 最小化窗口没有有效屏幕坐标，helper 用 `GetWindowPlacement.rcNormalPosition` 取还原位置（`include_minimized=True` 一致化） |
+| 覆盖层（指示窗 / 光边 / 标注） | `NSWindow` 跨空间 + 排除抓屏 | `platform.applyOverlay()` 设 `alwaysOnTop(true)` + `setContentProtection(true)`；无「桌面空间」概念 |
+| `perms` / `request_perms` / `trusted` | TCC 真实检测 | 恒返回 `{ok:true, ax:true, screen:true, listen:true, trusted:true}`；真实限制是 **UIPI**（管理员窗口需以管理员身份运行 DSDiveX） |
+| 事件 `double_esc` | CGEventTap | `SetWindowsHookExW(WH_KEYBOARD_LL)` 低级钩子，300ms 内两次 `VK_ESCAPE` → `{"event":"double_esc"}`；钩子安装失败发 `esc_tap_unavailable` |
+| DPI / 坐标 | 逻辑点由系统统一 | helper 入口 `SetProcessDpiAwareness(2)`（Per-Monitor V2，物理像素）；`lib/agent.js → geo()` 在 Windows 把 `display.bounds * scaleFactor` 换算成物理像素后再归一化到 0–1000 |
+
+> 语音 worker 不在 helper 协议内：`voice/voice_worker.py` 保持 `--vad/--cloud/--hotwords/--max-context/--wav/--mute-ms`
+> 与 `model_loaded/final/empty/segment/dropped/error/agent 事件` 不变，Windows 新增 `--engine qwen3vulkan`
+> 以及 `--llama-server / --gguf-model / --mmproj` 三个参数（见 `docs/WINDOWS-PORT.md` §10）。

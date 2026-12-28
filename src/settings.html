@@ -396,7 +396,7 @@
             <h2>当前配置</h2>
             <dl class="kv">
               <div><dt>主模型</dt><dd id="ovModel">—</dd></div>
-              <div><dt>语音识别</dt><dd id="ovAsr">本地 Qwen3-ASR（MLX）</dd></div>
+              <div><dt>语音识别</dt><dd id="ovAsr">本地 Qwen3-ASR</dd></div>
               <div><dt>热词上下文</dt><dd id="ovHot">开启 · 上限 180</dd></div>
               <div><dt>截图延迟</dt><dd id="ovSettle">100 ms</dd></div>
               <div><dt>最大步数</dt><dd id="ovMaxSteps">50 步</dd></div>
@@ -409,7 +409,7 @@
               <li><b>启动服务</b>后才会显示彩虹光边与顶部指示窗，并加载语音模型与 Agent。</li>
               <li>说一句话即可下指令；运行中再说一句会作为同优先级插话。</li>
               <li>双击 <kbd>Esc</kbd> 强制停止当前任务；点「停止服务」会关闭全部悬浮层并停止服务。</li>
-              <li>首次启动会请求屏幕录制、辅助功能、输入监控、麦克风权限。</li>
+              <li id="tipPerms">首次启动会请求屏幕录制、辅助功能、输入监控、麦克风权限。</li>
             </ul>
           </div>
         </div>
@@ -448,7 +448,8 @@
           <div class="grid">
             <label class="f">识别引擎
               <select id="asrProvider">
-                <option value="qwen3mlx">本地 Qwen3-ASR-0.6B（MLX，Apple 芯片，默认）</option>
+                <option value="qwen3mlx" id="optAsrMlx">本地 Qwen3-ASR-0.6B（MLX，Apple 芯片，默认）</option>
+                <option value="qwen3vulkan" id="optAsrVk">本地 Qwen3-ASR-0.6B GGUF（Vulkan / llama.cpp，默认）</option>
                 <option value="deepseek">云端 DeepSeek ASR（/v1/tools/asr）</option>
                 <option value="none">无语音模式（通过键入使用）（实验性）</option>
               </select>
@@ -460,7 +461,7 @@
               <input type="text" id="asrBaseUrl" placeholder="https://api.deepseek.com">
             </label>
           </div>
-          <div class="note">本地 Qwen3-ASR（MLX）：Silero VAD 切句 → MLX 加速转写（qwen3-asr-mlx，约 1.5GB）；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。</div>
+          <div class="note" id="asrNote">本地 Qwen3-ASR（MLX）：Silero VAD 切句 → MLX 加速转写（qwen3-asr-mlx，约 1.5GB）；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。</div>
           <div class="note" id="modelsNote">独立模型包位置：~/Documents/DSDiveXMODLE/models（将 DSDiveX-models-v0.1.0-macos-arm64.zip 解压到 ~/Documents/DSDiveXMODLE/；启动服务时自动检测该位置）</div>
         </div>
         <div class="card">
@@ -534,11 +535,11 @@
       <section class="view" id="view-permissions">
         <div class="card">
           <h2>系统权限 <button id="refreshPermBtn" class="btn ghost small" type="button">重新检测</button></h2>
-          <div class="perm"><span>屏幕录制（抓屏）</span><span><span id="permScreen">点“重新检测”查看</span> <button id="openScreenPerm" class="btn ghost small" type="button">打开设置</button></span></div>
-          <div class="perm"><span>辅助功能（CGEvent 鼠标/键盘/AX）</span><span><span id="permAx">点“重新检测”查看</span> <button id="openAxPerm" class="btn ghost small" type="button">打开设置</button></span></div>
-          <div class="perm"><span>输入监控（全局按键/双击 Esc）</span><span><span id="permListen">点“重新检测”查看</span> <button id="openListenPerm" class="btn ghost small" type="button">打开设置</button></span></div>
+          <div class="perm"><span id="permScreenLabel">屏幕录制（抓屏）</span><span><span id="permScreen">点“重新检测”查看</span> <button id="openScreenPerm" class="btn ghost small" type="button">打开设置</button></span></div>
+          <div class="perm"><span id="permAxLabel">辅助功能（CGEvent 鼠标/键盘/AX）</span><span><span id="permAx">点“重新检测”查看</span> <button id="openAxPerm" class="btn ghost small" type="button">打开设置</button></span></div>
+          <div class="perm"><span id="permListenLabel">输入监控（全局按键/双击 Esc）</span><span><span id="permListen">点“重新检测”查看</span> <button id="openListenPerm" class="btn ghost small" type="button">打开设置</button></span></div>
           <div class="perm"><span>麦克风（语音监听）</span><span><span id="permMic">点“重新检测”查看</span> <button id="openMicPerm" class="btn ghost small" type="button">授权/设置</button></span></div>
-          <div class="note">首次点「启动服务」时会一次性申请以上全部权限，缺失时自动弹出权限检查窗；之后可从菜单栏 DSDiveX 图标 →「权限检查…」重新查看。打包版在系统设置里显示为 DSDiveX（npm start 开发运行时为 Electron）。</div>
+          <div class="note" id="permNote">首次点「启动服务」时会一次性申请以上全部权限，缺失时自动弹出权限检查窗；之后可从菜单栏 DSDiveX 图标 →「权限检查…」重新查看。打包版在系统设置里显示为 DSDiveX（npm start 开发运行时为 Electron）。</div>
         </div>
       </section>
 
@@ -556,14 +557,14 @@
           <div class="about-hero">
             <div class="about-logo"><img src="../assets/icons/app-icon-512.png" alt="DSDiveX"></div>
             <div class="about-title">DSDiveX</div>
-            <div class="about-sub" id="aboutSub">macOS 桌面 GUI Agent · 语音下指令</div>
+            <div class="about-sub" id="aboutSub">桌面 GUI Agent · 语音下指令</div>
             <div class="about-ver" id="aboutVer">版本 0.4.1</div>
           </div>
           <div class="about-divider"></div>
           <dl class="kv about-kv">
             <div><dt>开发者</dt><dd>FangKuaiAAA（bilibili-方x盒）</dd></div>
-            <div><dt>平台</dt><dd id="aboutPlatform">macOS · Apple Silicon（arm64）</dd></div>
-            <div><dt>运行栈</dt><dd id="aboutStack">Electron 38 · Swift helper · Python 语音</dd></div>
+            <div><dt>平台</dt><dd id="aboutPlatform">—</dd></div>
+            <div><dt>运行栈</dt><dd id="aboutStack">Electron 38 · Python 语音</dd></div>
             <div><dt>开源许可证</dt><dd>GNU GPL v3.0</dd></div>
           </dl>
           <div class="about-foot">个人和 WorkBuddy 完成。</div>
@@ -581,6 +582,38 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const num = (id) => Number($(id).value);
+  // 平台信息：由主进程 runtime:get 注入；默认按 macOS 渲染，Windows 上会自动切换文案
+  let PLAT = { isMac: true, isWin: false, label: 'macOS', archLabel: '' };
+  function asrShortLabel(v) {
+    if (v === 'none') return '无语音模式（键入）';
+    if (v === 'deepseek') return '云端 DeepSeek ASR';
+    return PLAT.isWin ? '本地 Qwen3-ASR（Vulkan / llama.cpp）' : '本地 Qwen3-ASR（MLX）';
+  }
+  function applyPlatformUi(p) {
+    PLAT = p || PLAT;
+    const mlxOpt = $('optAsrMlx'), vkOpt = $('optAsrVk');
+    if (mlxOpt) mlxOpt.style.display = PLAT.isWin ? 'none' : '';
+    if (vkOpt) vkOpt.style.display = PLAT.isWin ? '' : 'none';
+    const sub = $('aboutSub'), plat = $('aboutPlatform'), stack = $('aboutStack');
+    if (sub) sub.textContent = PLAT.label + ' 桌面 GUI Agent · 语音下指令';
+    if (plat) plat.textContent = PLAT.label + ' · ' + PLAT.archLabel;
+    if (stack) stack.textContent = PLAT.isMac
+      ? 'Electron 38 · Swift helper · Python 语音'
+      : (PLAT.isWin ? 'Electron 38 · Python helper（Win32 / UIAutomation）· Python 语音（Vulkan）' : 'Electron 38 · helper · Python 语音');
+    if (PLAT.isWin) {
+      const nt = $('asrNote');
+      if (nt) nt.textContent = '本地 Qwen3-ASR（Vulkan）：Silero VAD 切句 → llama.cpp（llama-server，Vulkan 后端）加载 Qwen3-ASR-0.6B GGUF + mmproj 转写；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。';
+      const t = $('tipPerms');
+      if (t) t.textContent = '首次启动会申请麦克风权限；抓屏、鼠标/键盘模拟与全局按键由内置 Python helper 完成（无需 macOS 辅助功能授权）。';
+      const ls = $('permScreenLabel'), la = $('permAxLabel'), ll = $('permListenLabel'), pn = $('permNote');
+      if (ls) ls.textContent = '屏幕捕获（GDI 抓屏）';
+      if (la) la.textContent = '鼠标 / 键盘控制（SendInput）';
+      if (ll) ll.textContent = '全局按键（双击 Esc 停止）';
+      if (pn) pn.textContent = 'Windows 没有 macOS 的 TCC 授权：抓屏与输入模拟由 helper 直接调用 Win32 API；若目标窗口以管理员身份运行，需同样以管理员身份启动 DSDiveX（UIPI 限制）。之后可从托盘图标 →「权限检查…」重新查看。';
+    }
+    const ov = $('ovAsr');
+    if (ov) ov.textContent = asrShortLabel($('asrProvider').value);
+  }
   const FIELD_IDS = ['apiKey','baseUrl','model','customParams','asrProvider','asrApiKey','asrBaseUrl','maxSteps','historyLimit','maxTokens','planMaxTokens','temperature','settleMs'];
 
   // ---------- 双栏导航 ----------
@@ -620,7 +653,7 @@
     $('hotwordsExtra').value = c.hotwordsExtra || '';
     // 概览摘要
     $('ovModel').textContent = c.model || 'deepseek-flash';
-    $('ovAsr').textContent = c.asrProvider === 'none' ? '无语音模式（键入）' : (c.asrProvider === 'deepseek' ? '云端 DeepSeek ASR' : '本地 Qwen3-ASR（MLX）');
+    $('ovAsr').textContent = asrShortLabel(c.asrProvider);
     $('ovHot').textContent = c.hotwordsEnabled === false ? '关闭' : ('开启 · 上限 180' + (c.hotwordsIncludeApps === false ? '' : '（含本机 App 名）'));
     $('ovSettle').textContent = (c.settleMs != null ? c.settleMs : 100) + ' ms';
     $('ovMaxSteps').textContent = (c.maxSteps || 50) + ' 步';
@@ -932,11 +965,8 @@
       applyStatus(rt.status);
       if (rt.voice) applyVoiceEvent(rt.voice);
       if (rt.platform) {
-        const p = rt.platform;
-        const sub = $('aboutSub'), plat = $('aboutPlatform'), stack = $('aboutStack'), ver = $('aboutVer');
-        if (sub) sub.textContent = p.label + ' 桌面 GUI Agent · 语音下指令';
-        if (plat) plat.textContent = p.label + ' · ' + p.archLabel;
-        if (stack) stack.textContent = p.isMac ? 'Electron 38 · Swift helper · Python 语音' : ('Electron 38 · ' + (p.isWin ? '.NET helper（筹备中）' : 'helper') + ' · Python 语音');
+        applyPlatformUi(rt.platform);
+        const ver = $('aboutVer');
         if (ver && rt.version) ver.textContent = '版本 ' + rt.version;
       }
       const note = $('modelsNote');

@@ -2,11 +2,14 @@
   "name": "dsdivex-mac",
   "version": "0.4.1",
   "private": true,
-  "description": "DSDiveX mouse-only GUI agent - macOS Electron port",
+  "description": "DSDiveX mouse-only GUI agent - Electron port (macOS: Swift helper + MLX ASR; Windows: Python helper + Vulkan llama.cpp ASR)",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "bash scripts/package_mac.sh"
+    "dist": "bash scripts/package_mac.sh",
+    "dist:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package_win.ps1",
+    "models:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/get_models_win.ps1",
+    "package-models:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/package_models_win.ps1"
   },
   "devDependencies": {
     "electron": "38.8.6"

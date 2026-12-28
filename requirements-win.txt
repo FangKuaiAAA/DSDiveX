@@ -1,0 +1,11 @@
+# DSDiveX Windows runtime dependencies (Python 3.11+)
+#   py -3 -m venv .venv
+#   .venv\Scripts\python -m pip install -r requirements-win.txt
+# Used by:
+#   native/win/helper.py  -> pillow, comtypes (Win32 / UIAutomation / GDI capture)
+#   voice/voice_worker.py -> numpy, onnxruntime (Silero VAD), sounddevice (microphone)
+numpy>=2.0
+pillow>=10.0
+onnxruntime>=1.18
+sounddevice>=0.4.6
+comtypes>=1.4
