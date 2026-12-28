@@ -13,7 +13,7 @@
   <img src="assets/icons/app-icon-512.png" width="110" alt="DSDiveX 图标">
 </p>
 
-<p align="center">中文 | <a href="README.en.md">English</a> | <a href="README.win.md">Windows 版</a></p>
+<p align="center">中文 | <a href="README.en.md">English</a></p>
 
 ## 无需语音按钮，无需快捷键，你只需要说话，你说，它立刻操作。
 ---
@@ -22,7 +22,7 @@
 
  *这是一个GUI语音电脑操作AIAgent：\
  用持续的快速无思考 LLM 轮次、前后对比式截图和默认状态信息来----极限提高速度。\
- 最短间隔0.889s*
+ 最短操作间隔0.889s*
 
 例如：“打开我的GitHub，找到我最近的仓库”----- DSDiveX会启动浏览器，填入网址，点击文字或按钮，几秒内完成任务
 
