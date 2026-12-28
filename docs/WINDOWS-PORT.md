@@ -187,7 +187,7 @@ npm start
 
 1. **Python 运行时已内嵌（随 `package_win.ps1`）**：`resources\python\python.exe` + 依赖（取自 `.venv/Lib/site-packages`，无 .venv 时用 `pip install -r requirements-win.txt`），
    `platform.pythonCandidates()` 优先命中它，`dist\DSDiveX-win-x64\DSDiveX.exe` 在未安装 Python 的机器上也能跑 helper 与语音 worker；基础解释器来自 `.venv\pyvenv.cfg` 的 `home`（或 `-PythonHome`）。若需要真正“官方独立发行版”，可把 `python-build-standalone` 的 `install` 目录传给 `-PythonHome`。
-2. **启动音**：`assets/glow-start.m4a` Windows 无系统命令行播放器，需提供同名 `.wav` 才会播放；缺失时静默启动。
+2. **启动音**：`assets/glow-start.wav` 已随仓库提供（由 `assets/glow-start.m4a` 解码为 16-bit 单声道 WAV），Windows 用 PowerShell `SoundPlayer` 播放；缺失时静默启动。macOS 仍用 `afplay` 播放 m4a。
 3. **抓屏排除覆盖层**依赖 `WDA_EXCLUDEFROMCAPTURE`（Win10 2004+）与 Chromium `setContentProtection(true)`；若干旧显卡/远程桌面下 GDI `BitBlt` 可能仍拍到覆盖层，届时可改用 `PrintWindow`/DXGI 或抓屏瞬间隐藏覆盖层。
 4. **UIPI**：以管理员身份运行的窗口（任务管理器等）无法被普通权限的 DSDiveX 操控；此时需以管理员身份运行 DSDiveX。
 5. **DPI / 多屏**：helper 入口设为 Per-Monitor V2（物理像素），`agent.js geo()` 已按 `scaleFactor` 换算；多屏负坐标/virtual desktop 仅按主屏验证过，混合 DPI 多屏建议再实测。
@@ -216,3 +216,28 @@ npm start
 `DSDiveX 彩虹光边 VIS cloaked=0 aff=0x11 rect=(0,0,1919x1079) ex=TOPMOST|LAYERED|TRANSPARENT|NOACTIVATE`；
 `DSDiveX 运行指示 VIS cloaked=0 aff=0x11 rect=(805,8,310x180) ex=TOPMOST|LAYERED|TRANSPARENT|NOACTIVATE`。
 标注层单独实测：`top=true vis=true aff=0x11`。重新执行 `scripts\package_win.ps1` 后，`dist\DSDiveX-win-x64\DSDiveX.exe`（`env -u ELECTRON_RUN_AS_NODE DSD_AUTOSTART=1 DSD_START_ONLY=1 DSD_NO_VOICE=1`）同样连续 10 秒采样得到上述两条 `TOPMOST … aff=0x11` 结果。对照实验（`build/test_size*.js`、`test_aff*.js`）留档于 `build/`（不入库）。
+
+### 10.6 第二轮修复（2026-12-28 追加）：托盘 / 光边置顶 / 启动音 / 语音乱码 / helper 工具 / exe 图标与公司名
+
+1. **通知区几十个图标**：根因是 `main.js` 没有单实例锁——重复启动（多次双击 / 自启 + 手动）时每个实例都在 `app.whenReady()` 里 `createTray()` 一次，旧实例从不退出。
+   修复：`main.js` 顶部加 `app.requestSingleInstanceLock()`（拿不到锁立即 `app.quit()`），`second-instance` 时唤起主窗口；`createTray()` 幂等（`tray` 存在直接返回）；托盘图标 Windows 改用彩色 `assets/icons/tray-win.png`（32px，由 `app-icon-512.png` 生成），不再用 macOS 的 18px 黑白模板箭头图。
+   实测：启动第二个实例后立刻退出，窗口列表仍只有一个 `DSDiveX`，通知区只剩一个彩色图标。
+2. **光边底部被任务栏遮住**：任务栏 `Shell_TrayWnd` 本身是 `WS_EX_TOPMOST`，每当本进程新建/显示另一个置顶窗口（`createIndicatorWindow()` 之后）或任务栏刷新时，它会被排到置顶带最前，把光边压在下面——`zorder` 实测为 `Shell_TrayWnd(0) → 彩虹光边(1) → 运行指示(2)`，`WindowFromPoint(960,1060)` 命中 `Shell_TrayWnd`。
+   修复：`lib/platform.js` 新增 `raiseOverlay(win)`（Windows 上对可见覆盖层调 `moveTop()`，把窗口提到置顶带最前），`applyOverlay` 末尾调用；`main.js` 在 `createIndicatorWindow()` 后立刻 `raiseOverlays()`，并在服务运行期间用 1s 间隔的 `overlayKeeper` 守护（光边/指示窗/标注层都提起，不抢焦点，停止服务时清除）。
+   实测：`z` 序变为 `运行指示(12) → 彩虹光边(13) → … → Shell_TrayWnd(18)`，光边下沿压在任务栏之上；打包版同样。
+3. **启动服务提示音不播放**：Windows 分支要求 `assets/glow-start.wav`（PowerShell `System.Media.SoundPlayer`），此前只有 `glow-start.m4a`。已用 Electron 的 `OfflineAudioContext.decodeAudioData` 解码 m4a 生成 16-bit 单声道 44.1kHz WAV（3.31s，291KB）放进 `assets/`；实测 `SoundPlayer.PlaySync()` 3.75s 播完，应用日志 `[glow] 播放启动音`。
+4. **状态区语音转写文本乱码**：`voice/voice_worker.py` 的 `emit()` 用 `ensure_ascii=False` 写 `sys.stdout`，而 Windows 管道下 Python 默认 stdout 编码是 cp936/GBK，Node 侧按 UTF-8 解码 → 中文乱码（模型返回内容本身正常）。
+   修复：worker 顶部 `sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)`（stderr 同理）；`lib/voice.js` spawn 时设 `PYTHONIOENCODING=utf-8`、`PYTHONUTF8=1`，`readline` 加 `crlfDelay: Infinity`。
+   实测：清空 `PYTHONIOENCODING/PYTHONUTF8` 后用内嵌 Python 跑 worker（`--wav build/sample16.wav`，qwen3vulkan）得到 `final` 文本按 UTF-8 正确解码；直接 `emit({'text':'打开微信…'})` 原始字节为 UTF-8 三字节序列。
+5. **Agent `open OpenCode` 误开 Flash 8 Video Encoder**：`_query_variants("OpenCode")` 因别名 `code` 做子串扩展得到 `["opencode","code"]`，而 `q in al` 子串匹配先命中安装列表里字母序更靠前的 `Flash 8 Video Encoder`；同时 `comtypes` 读 `WshShortcut.TargetPath` 抛异常被吞，所有 `.lnk` 的 target 为空。
+   修复：新增 `_score_one/_score_names/_app_names/_resolve_installed`（完全相等 100 > 英文整词/词元 88/82/76 > 中文子串 75/65，不再用英文子串包含）；英文别名只在「完整单词」时才扩展；`_scan_lnk_dir` 回退 `comtypes.client.dynamic.Dispatch(sc)` 读 `TargetPath/Description`。实测 `OpenCode → opencode-desktop.exe` 且成功打开/退出，`code/VS Code/vscode → VS Code`、`记事本`、`微信`、`Microsoft Word`、`不存在` 均正确。
+6. **其余 helper 工具检查与修复**（全部经 `build/helper_drive.py` 实测）：
+   - `axtree/axact`：命令线程未 `CoInitialize` → `no_accessibility: 尚未调用 CoInitialize`；在 `handle_line` 的 `run()` 开头 `CoInitializeEx(APARTMENTTHREADED)`。实测计算器 `press` 成功（显示 1）、记事本 `set` 写入中文成功。
+   - UWP 应用（计算器/设置）同寄宿 `ApplicationFrameHost` 同一 pid：`dock quit 计算器` 会误匹配到「设置」并 `taskkill` 宿主 → 改为按 `bundle` 分组（`_win_group_key`），`dock list/restore/quit`、`_match_running_app` 同步；UWP 不走 pid 强杀，`terminated` 按窗口是否消失返回。`front_info` 对 `ApplicationFrameHost` 归属到子 `CoreWindow` 进程。实测 `dock quit 计算器` 只关计算器、设置保留，`terminated=true`。
+   - `spotlight`：改为 Win+S 后等待搜索窗口真正成为前台（`_search_ui_focused`，`searchapp/searchhost/searchui` 或标题「搜索」的 ShellExperienceHost）再输入，否则返回 `spotlight_not_focused`；不再把字打进原 App。实测前台 `Search application`、截图搜索框出现「计算器」。
+   - `control_center`：按前景是否 `ShellExperienceHost`（`_cc_is_open`）判断已开/已关，`open` 已开返回 `already_open` 不重复发送，`close` 已关返回 `already_closed`；实测 open/close 各一次及重复调用幂等。
+   - `VK["delete"]=0x2E`（原误为 0x08 退格）；`_grab_thumb` 的 `SetStretchBltMode`/`StretchBlt` 合并在一行导致帧差检测几乎失效，已拆行，`status` 的 `frame_seq` 正常增长。
+   - `win close` 返回 `method: "wm_close"`（原 `close_button` 文案错误，实际是 `WM_CLOSE`），失败回退 `SC_CLOSE`；`agent.js` 回执文案同步。
+   - 其余实测通过：`info/sysinfo/quickstate/type/key/click/dc/right-click/drag/scroll/open_app(记事本/计算器/设置/OpenCode)/dock list/open_finder(目录与文件定位)/win list/focus/minimize/restore/move/resize/fill/tile/arrange(顺序 tile 模拟)/wait_ui`。
+7. **exe 图标 + 公司名 `FangKuaiAAA`**：`assets/icons/app.ico`（16–256 多尺寸，由 `app-icon-512.png` 生成）；`scripts/package_win.ps1` 打包时用仓库内 `scripts/bin/rcedit-x64.exe`（rcedit 5.0.1，MIT）写入图标与版本信息：`CompanyName/ProductName/FileDescription/InternalName/OriginalFilename/LegalCopyright` 与 `FileVersion/ProductVersion 0.4.1`；`main.js` 主窗口/权限窗用 `icon: assets/icons/app.ico`，Windows 上 `app.setAppUserModelId('com.fangkuai.dsdivex')`。实测打包后 `Company=FangKuaiAAA Product=DSDiveX Desc=DSDiveX - AI desktop agent Ver=0.4.1`，`ExtractIconEx` 取出的图标为彩虹四向箭头。
+8. **Windows 提示词全文**：`docs/SYSTEM_PROMPT_WIN.md` 已重新生成（静态 text = `winRulesBody` 全量，附默认任务提示词、计划提示词与动态文本结构说明）。
