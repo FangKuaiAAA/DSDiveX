@@ -1,4 +1,4 @@
-# Build dist\DSDiveX-win-<arch> from the locally installed Electron distribution.
+﻿# Build dist\DSDiveX-win-<arch> from the locally installed Electron distribution.
 # Layout:
 #   dist\DSDiveX-win-x64\DSDiveX.exe
 #   dist\DSDiveX-win-x64\resources\app\{main.js,preload.js,package.json,lib,src,assets,voice}
@@ -11,7 +11,8 @@ param(
   [string]$Version = "0.4.1",
   [switch]$WithLlamaVulkan = $true,
   [switch]$WithPython = $true,
-  [string]$PythonHome = ""
+  [string]$PythonHome = "",
+  [string]$OutDir = ""
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
@@ -20,9 +21,20 @@ $ElectronDist = Join-Path $Root "node_modules\electron\dist"
 if (-not (Test-Path (Join-Path $ElectronDist "electron.exe"))) {
   throw "Electron not installed. Run: npm install (inside $Root)"
 }
-$Out = Join-Path $Root "dist\$Name-win-$Arch"
+if (-not $OutDir) { $OutDir = Join-Path $Root "dist" }
+# If the output dir is locked (Explorer / other process), fall back to "<name>-new" (skip when -OutDir is given)
+$Out = Join-Path $OutDir "$Name-win-$Arch"
 Write-Host "[pkg] $Out"
-if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
+$removed = $true
+if (Test-Path $Out) {
+  try { Remove-Item -Recurse -Force $Out -ErrorAction Stop } catch { $removed = $false }
+}
+if (-not $removed) {
+  $alt = Join-Path $OutDir "$Name-win-$Arch-new"
+  Write-Warning "cannot clear $Out (locked) -> packaging into $alt instead"
+  if (Test-Path $alt) { Remove-Item -Recurse -Force $alt }
+  $Out = $alt
+}
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 Copy-Item -Recurse -Force (Join-Path $ElectronDist "*") $Out
 
