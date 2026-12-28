@@ -12,11 +12,13 @@ Kept dependency-light: Python 3.11+ with pillow + comtypes. The Electron main
 process resolves this script through lib/platform.js (`helperCommand`).
 """
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import ctypes.wintypes as wt
 import functools
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -183,6 +185,9 @@ user32.GetWindowThreadProcessId.restype = wt.DWORD
 user32.OpenClipboard.argtypes = [wt.HWND]
 user32.CloseClipboard.argtypes = []
 user32.EmptyClipboard.argtypes = []
+user32.GetClipboardSequenceNumber.argtypes = []
+user32.GetClipboardSequenceNumber.restype = wt.DWORD
+user32.CountClipboardFormats.argtypes = []
 user32.GetClipboardData.argtypes = [wt.UINT]
 user32.GetClipboardData.restype = wt.HANDLE
 user32.SetClipboardData.argtypes = [wt.UINT, wt.HANDLE]
@@ -209,6 +214,8 @@ kernel32.GlobalAlloc.restype = wt.HGLOBAL
 kernel32.GlobalLock.argtypes = [wt.HGLOBAL]
 kernel32.GlobalLock.restype = ctypes.c_void_p
 kernel32.GlobalUnlock.argtypes = [wt.HGLOBAL]
+kernel32.GlobalFree.argtypes = [wt.HGLOBAL]
+kernel32.GlobalFree.restype = wt.HGLOBAL
 kernel32.GlobalSize.argtypes = [wt.HGLOBAL]
 kernel32.GlobalSize.restype = ctypes.c_size_t
 kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
@@ -1138,7 +1145,7 @@ def _tap_key(vk, mods):
     arr.append(_vk_down(vk, True))
     for m in reversed(mods):
         arr.append(_vk_down(m, True))
-    _send_inputs(arr)
+    return _send_inputs(arr) == len(arr)
 
 
 def _parse_key_spec(spec):
@@ -1166,15 +1173,17 @@ def _parse_key_spec(spec):
 
 
 def _send_unicode_text(text):
-    arr = []
     data = text.encode("utf-16-le")
-    for i in range(0, len(data), 2):
-        cu = int.from_bytes(data[i:i + 2], "little")
-        arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE))
-        arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-    # send in chunks to avoid overly large arrays
-    for i in range(0, len(arr), 64):
-        _send_inputs(arr[i:i + 64])
+    # Keep temporary INPUT arrays bounded, even for long queries.
+    for start in range(0, len(data), 64):
+        arr = []
+        for i in range(start, min(start + 64, len(data)), 2):
+            cu = int.from_bytes(data[i:i + 2], "little")
+            arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE))
+            arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+        if _send_inputs(arr) != len(arr):
+            return False
+    return True
 
 
 # ---- clipboard helpers ----
@@ -1190,65 +1199,106 @@ def _clip_open_retry():
     return False
 
 
-def _clip_get_text():
+# Protected by _action_lock. Never undo a newer copy made by the user or another app.
+_clip_pending = None
+
+
+def _read_open_clipboard():
     if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
         return None
-    if not _clip_open_retry():
-        return None
+    h = user32.GetClipboardData(CF_UNICODETEXT)
+    p = kernel32.GlobalLock(h) if h else None
+    if not p:
+        raise OSError("clipboard text unavailable")
     try:
-        h = user32.GetClipboardData(CF_UNICODETEXT)
-        if not h:
-            return None
-        p = kernel32.GlobalLock(h)
-        if not p:
-            return None
-        try:
-            return ctypes.wstring_at(p)
-        finally:
-            kernel32.GlobalUnlock(h)
+        return ctypes.wstring_at(p, kernel32.GlobalSize(h) // 2).partition("\x00")[0]
     finally:
-        user32.CloseClipboard()
+        kernel32.GlobalUnlock(h)
 
 
-def _clip_set_text(text):
-    if not _clip_open_retry():
+def _write_open_clipboard(text):
+    if text is None:
+        return bool(user32.EmptyClipboard())
+    data = (text + "\x00").encode("utf-16-le")
+    h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+    if not h:
         return False
     try:
-        user32.EmptyClipboard()
-        if text is None:
-            return True
-        data = (text + "\x00").encode("utf-16-le")
-        h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-        if not h:
-            return False
         p = kernel32.GlobalLock(h)
         if not p:
             return False
-        ctypes.memmove(p, data, len(data))
-        kernel32.GlobalUnlock(h)
-        if not user32.SetClipboardData(CF_UNICODETEXT, h):
+        try:
+            ctypes.memmove(p, data, len(data))
+        finally:
+            kernel32.GlobalUnlock(h)
+        if not user32.EmptyClipboard() or not user32.SetClipboardData(CF_UNICODETEXT, h):
             return False
+        h = None  # ownership transferred to Windows
         return True
     finally:
-        user32.CloseClipboard()
+        if h:
+            kernel32.GlobalFree(h)
+
+
+def _restore_clipboard(pending):
+    global _clip_pending
+    with _action_lock:
+        if pending is not _clip_pending:
+            return
+        _clip_pending = None
+        if not _clip_open_retry():
+            return
+        try:
+            if user32.GetClipboardSequenceNumber() == pending[0]:
+                _write_open_clipboard(pending[1])
+        finally:
+            user32.CloseClipboard()
 
 
 def _paste_text(text, restore=True):
-    old = _clip_get_text() if restore else None
-    if not _clip_set_text(text):
+    global _clip_pending
+    target = user32.GetForegroundWindow()
+    if not target or not _clip_open_retry():
         return False
-    time.sleep(0.04)
-    _tap_key(ord("V"), [0x11])  # Ctrl+V
-    time.sleep(0.09)
+    try:
+        seq = user32.GetClipboardSequenceNumber()
+        # Consecutive pastes should restore the original, not an intermediate command.
+        if not seq:
+            return False
+        if _clip_pending and _clip_pending[0] == seq:
+            old = _clip_pending[1]
+            nontext = False
+        else:
+            old = _read_open_clipboard()
+            nontext = old is None and user32.CountClipboardFormats() > 0
+        if not nontext:
+            if not _write_open_clipboard(text):
+                if user32.GetClipboardSequenceNumber() != seq:
+                    _write_open_clipboard(old)
+                return False
+            seq = user32.GetClipboardSequenceNumber()
+    except OSError:
+        return False
+    finally:
+        user32.CloseClipboard()
+
+    if nontext:
+        # Leave files/images intact. Never turn a newline or tab into an input action.
+        if text.isprintable() and target == user32.GetForegroundWindow() and _send_unicode_text(text):
+            return "unicode"
+        return False
     if restore:
-        def _restore():
-            time.sleep(0.9)
-            try:
-                _clip_set_text(old)
-            except Exception:
-                pass
-        threading.Thread(target=_restore, daemon=True).start()
-    return True
+        _clip_pending = (seq, old)
+        timer = threading.Timer(1.03, _restore_clipboard, args=(_clip_pending,))
+        timer.daemon = True
+        timer.start()
+    time.sleep(0.04)
+    if target != user32.GetForegroundWindow() or user32.GetClipboardSequenceNumber() != seq:
+        return False
+    if not _tap_key(ord("V"), [0x11]):  # Ctrl+V
+        return False
+    time.sleep(0.09)
+    return "paste"
 
 
 def _send_backspace_taps(n):
@@ -1531,6 +1581,39 @@ def _capture_done_fallback():
     return dict(last[1], stale=True)
 
 
+_RESIZE_THREADS = min(6, (os.cpu_count() or 1) // 2)
+
+
+@functools.lru_cache(maxsize=1)
+def _resize_pool():
+    return ThreadPoolExecutor(max_workers=_RESIZE_THREADS, thread_name_prefix="resize")
+
+
+def _resize_desktop(src, size):
+    """Split only at integral row boundaries in both images, preserving Lanczos sampling."""
+    sw, sh = src.size
+    w, h = size
+    units = math.gcd(sh, h)
+    workers = min(_RESIZE_THREADS, units)
+    if workers < 3 or sw * sh < 1_500_000 or w >= sw or h >= sh:
+        return src.resize(size, Image.LANCZOS)
+
+    def band(i):
+        lo, hi = i * units // workers, (i + 1) * units // workers
+        # A box on the full RGB frame lets Pillow sample across both seams.
+        box = (0, lo * sh // units, sw, hi * sh // units)
+        return lo * h // units, src.resize((w, (hi - lo) * h // units), Image.LANCZOS, box=box)
+
+    try:
+        result = Image.new("RGB", size)
+        for y, strip in _resize_pool().map(band, range(workers)):
+            result.paste(strip, (0, y))
+        return result
+    except RuntimeError:
+        # Worker creation can fail on resource-constrained desktops or at shutdown.
+        return src.resize(size, Image.LANCZOS)
+
+
 def do_capture(_obj):
     t0 = time.time()
     steps = []
@@ -1567,7 +1650,7 @@ def do_capture(_obj):
         outH = int(round(outW * float(sh) / float(sw)))
         kRef = max(640.0, min(float(sw), min(1536.0, float(int(round(sw * 1024.0 / 1264.0))))))
         k = max(1.0, outW / kRef)
-        img = full.resize((outW, outH), Image.LANCZOS)
+        img = _resize_desktop(full, (outW, outH))
         del full
         _mark("resize")
         img = _draw_rulers(img, k)
@@ -1867,7 +1950,7 @@ def _do_axtree_inner():
                     return
                 count[0] += 1
                 ref = "e%d" % count[0]
-                _ax_store[ref] = el
+                _ax_store[ref] = (fhwnd, pid_num, el)
                 role = CTRL_TYPE_NAMES.get(ct, "Custom")
                 name = attr("Name") or ""
                 if not isinstance(name, str):
@@ -1941,8 +2024,12 @@ def do_axact(obj):
 def _do_axact_inner(obj):
     ref = str(obj.get("ref") or "").lower()
     act = str(obj.get("act") or "press").lower()
-    el = _ax_store.get(ref)
-    if el is None:
+    entry = _ax_store.get(ref)
+    if entry is None:
+        return {"ok": False, "error": "stale_ref"}
+    hwnd, pid, el = entry
+    front, current = front_info()
+    if current != hwnd or front.get("pid", -1) != pid:
         return {"ok": False, "error": "stale_ref"}
     try:
         if act == "set":
@@ -1957,7 +2044,8 @@ def _do_axact_inner(obj):
                 el.SetFocus()
                 if not el.CurrentHasKeyboardFocus:
                     return {"ok": False, "error": "focus_failed"}
-                _tap_key(ord("A"), [0x11])
+                if not _tap_key(ord("A"), [0x11]):
+                    return {"ok": False, "error": "select_failed"}
                 time.sleep(0.05)
                 if not el.CurrentHasKeyboardFocus or not _paste_text(text, restore=True):
                     return {"ok": False, "error": "paste_failed"}
@@ -2423,7 +2511,8 @@ def do_spotlight(obj):
     with _action_lock:
         # Win+S opens Windows Search; wait for the search UI to actually take the foreground
         # before typing — otherwise the text would be pasted into whatever app was focused before.
-        _tap_key(ord("S"), [0x5B])
+        if not _tap_key(ord("S"), [0x5B]):
+            return {"ok": False, "error": "spotlight_not_focused", "query": query}
         deadline = time.time() + 2.5
         focused = False
         while time.time() < deadline:
@@ -2436,7 +2525,8 @@ def do_spotlight(obj):
                     "elapsed_ms": int(round((time.time() - t0) * 1000))}
         if query:
             time.sleep(0.08)
-            _send_unicode_text(query)
+            if not _search_ui_focused() or not _send_unicode_text(query):
+                return {"ok": False, "error": "spotlight_input_failed", "query": query}
             time.sleep(0.15)
             if not _search_ui_focused():
                 return {"ok": False, "error": "spotlight_input_failed", "query": query,
@@ -2472,7 +2562,8 @@ def do_control_center(obj):
             return {"ok": True, "opened": was_open, "already_open": action == "open",
                     "already_closed": action == "close", "elapsed_ms": int(round((time.time() - t0) * 1000))}
         # Win+A toggles Action Center (Win10) / Quick Settings (Win11)
-        _tap_key(ord("A"), [0x5B])
+        if not _tap_key(ord("A"), [0x5B]):
+            return {"ok": False, "error": "input_failed"}
         deadline = time.time() + 1.2
         now_open = was_open
         while time.time() < deadline:
@@ -2489,10 +2580,10 @@ def do_type(obj, base):
     if not text:
         return {"ok": False, "error": "empty"}
     with _action_lock:
-        ok = _paste_text(text, restore=True)
-    if not ok:
+        method = _paste_text(text, restore=True)
+    if not method:
         return {"ok": False, "error": "clipboard_failed"}
-    return {"ok": True, "chars": len(text), "method": "paste", "trusted": True}
+    return {"ok": True, "chars": len(text), "method": method, "trusted": True}
 
 
 def do_key(obj):
@@ -2501,7 +2592,8 @@ def do_key(obj):
     if vk is None:
         return {"ok": False, "error": "unknown_key", "key": spec}
     with _action_lock:
-        _tap_key(vk, mods)
+        if not _tap_key(vk, mods):
+            return {"ok": False, "error": "input_failed", "key": spec}
     return {"ok": True, "key": spec, "trusted": True}
 
 
@@ -2538,6 +2630,25 @@ _FRAME_COMMANDS = frozenset({
 })
 
 
+_recent_input = None
+
+
+def _wait_ui_base(obj, fallback):
+    """Only reuse the immediately preceding input's baseline, once, in the same burst."""
+    global _recent_input
+    after = obj.get("after_id")
+    if not isinstance(after, int) or obj.get("id") != after + 1:
+        return fallback
+    with _seq_changed:
+        recent = _recent_input
+        if recent is None or after != recent[0]:
+            return fallback
+        _recent_input = None
+        if time.monotonic() - recent[1] <= 0.5:
+            return recent[2]
+    return fallback
+
+
 def handle_line(line):
     try:
         obj = json.loads(line)
@@ -2554,6 +2665,7 @@ def handle_line(line):
         os._exit(0)
 
     def run():
+        global _recent_input
         uninit = False
         try:
             # UIA references survive across commands in the process MTA. Start Menu
@@ -2587,7 +2699,7 @@ def handle_line(line):
             elif cmd == "status":
                 res = {"ok": True, "frame_seq": frame_seq, "ax_seq": ax_seq, "ws_seq": ws_seq, "frame_ready": frame_ready}
             elif cmd == "wait_ui":
-                res = wait_for_change(obj.get("wait"), base)
+                res = wait_for_change(obj.get("wait"), _wait_ui_base(obj, base))
             elif cmd == "axtree":
                 res = do_axtree(obj)
             elif cmd == "axact":
@@ -2635,6 +2747,11 @@ def handle_line(line):
                 res = {"ok": True, "active": bool(act)}
             else:
                 res = {"ok": False, "error": "unknown_cmd"}
+            if (cmd in ("click", "drag", "scroll", "key", "type", "axact")
+                    and res.get("ok") and obj.get("wait") is None and isinstance(rid, int)):
+                # The follow-up wait still requires a full stable_ms of quiet time.
+                with _seq_changed:
+                    _recent_input = (rid, time.monotonic(), base)
             emit_response(rid, res)
         except Exception as e:
             try:

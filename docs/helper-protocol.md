@@ -33,7 +33,7 @@
 |---|---|---|
 | `capture` | 无 | 见 §3 |
 | `status` | 无 | `frame_seq`,`ax_seq`,`ws_seq`（三个变更序号）,`frame_ready`（画面帧监视是否就绪） |
-| `wait_ui` | `wait: {max_ms, stable_ms, nochange_ms}`（可省略，默认 400/70/200） | 见 §4 |
+| `wait_ui` | `wait: {max_ms, stable_ms, nochange_ms}`（可省略，默认 400/70/200），Windows 可另传 `after_id`（见 §6） | 见 §4 |
 
 ### 2.2 环境与 App
 
@@ -128,7 +128,7 @@ e14 StaticText "最近使用" @80,120,120,20
 - 缩放：`outW = clamp(round(sw * 1152 / 1264), 640, min(fw, 1920))`，`outH = round(outW * sh / sw)` —— 例如 1710×1112 屏幕 → 1558×1013。
 - 画图：左/上边缘画 0–1000 归一化刻度（白字白短线 + 半透明灰底），鼠标处画 3 倍放大的白色箭头指针（黑描边 + 投影，尖端对准鼠标，误差 ≤1px）；分辨率越大刻度/指针等比放大。
 - 诊断模式：环境变量 `DSD_CAPTURE_RAW=1` 时不缩放、不画刻度指针，返回原图无损 PNG（`mime:"image/png"`）。
-- Windows 实现：`Windows.Graphics.Capture`（Win10 1903+，旧系统 GDI BitBlt 兜底）→ 转 sRGB → 缩放 → 同款刻度/指针 → JPEG q=0.68。
+- Windows Python 实现使用 GDI `BitBlt`，优先用顶向下的 DIB，失败时回退到兼容位图。默认使用 Lanczos 缩放、刻度和指针叠加以及质量 68 的 JPEG 编码。
 
 ## 4. `wait_ui` 回执
 
@@ -166,10 +166,10 @@ Windows 版 helper 用 Python 实现（`ctypes` 调 Win32 / GDI / DWM，`comtype
 | 项 | macOS 行为 | Windows 实现 / 差异 |
 |---|---|---|
 | `capture` | ScreenCaptureKit，按应用排除自身窗口 | GDI `BitBlt(CAPTUREBLT)` 抓主屏；**无法按应用排除**，改由覆盖层 `setContentProtection(true)`（`WDA_EXCLUDEFROMCAPTURE`）从截图里隐藏；刻度画在**左/下边缘**（提示词已按平台同步）；输出宽 `clamp(round(sw*1152/1264),640,min(sw,1920))`，JPEG q=0.68；鼠标箭头 3 倍放大，尖端补偿 `hw*0.375, hw*0.927` |
-| `type` | CGEvent Unicode | 剪贴板 + `Ctrl+V`（`SendInput`），0.9s 后恢复原剪贴板；`cmd`/`command` 映射为 `Ctrl` |
+| `type` | CGEvent Unicode | 文本用 `Ctrl+V`，返回 `method:"paste"`。约 1 秒后仅在序列号未变时恢复旧文本，连续粘贴仅恢复最初的文本。只有非文本格式时，单行可打印内容改用 `method:"unicode"`，含控制符的输入返回失败。含多种格式的文本只恢复纯文本。 |
 | `key` | CGEvent 键码 | `SendInput` `KEYBDINPUT`（vk + `EXTENDEDKEY`）；`cmd+a` 等组合按 Ctrl 解析 |
-| `axtree` | AXUIElement 树 | UIAutomation `ControlViewWalker`：深度 ≤9、≤75 节点、1.1s 时限；行格式 `eN Role "name" val="..." @x,y,w,h flags [acts]`；`axact` 用 `InvokePattern` / `ValuePattern` / `SetFocus`，`press` 失败时兜底点击控件中心 |
-| `status` / `wait_ui` | 帧序号 + AX 通知 + NSWorkspace 序号 | 96×54 缩略图帧差（`StretchBlt`，每 33ms）+ `SetWinEventHook`（UIA 事件 0x8000–0x800F；窗口/前台 0x0003–0x0017）；回执仍为 `confirmed / animating / no_change`，`source` 为 `visual / ax / app / none` |
+| `axtree` | AXUIElement 树 | UIAutomation `ControlViewWalker` 最多 9 层、75 个节点，遍历预算 1.1 秒。`axact` 会核对窗口句柄和 PID，不匹配时返回 `stale_ref`。仅在缺少 Invoke 模式时考虑点击控件中心，调用异常后不会再点击。 |
+| `status` / `wait_ui` | 帧序号 + AX 通知 + NSWorkspace 序号 | 96×54 缩略图帧差和 WinEvent 通知。空闲采样间隔约 1 秒，操作时目标间隔 33 毫秒。可传相邻的上一次输入请求编号 `after_id`，在其成功返回后 500 毫秒内一次性计入输入期间的变化，仍需等待完整的 `stable_ms`。其他情况从本次等待开始计数。 |
 | `dock` | Dock / 菜单栏 App | 映射为任务栏/运行中窗口：`list` 列运行窗口，`activate` 用 `SetForegroundWindow`（失败时 `AttachThreadInput` + Alt 解锁），`quit` 用 `WM_CLOSE` / 终止进程 |
 | `spotlight` | 聚焦搜索 | `Win+S` 打开 Windows 搜索 + `SendInput` 写入（不回车）；`control_center` = `Win+A` 快速设置 |
 | `open_app` / `open_finder` | `NSWorkspace.open` / Finder | `ShellExecuteW`；`open_finder` → `explorer.exe /select,<path>`；`win fill/tile/arrange` 以 `SPI_GETWORKAREA` 工作区为边界 |

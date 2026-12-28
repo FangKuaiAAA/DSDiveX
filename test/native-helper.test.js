@@ -73,6 +73,19 @@ test('stale replies cannot extend the Windows fallback lifetime', { skip: proces
   assert.equal(h.lastCapture(), null);
 });
 
+test('Windows wait references the previous completed input only in the same helper', { skip: process.platform !== 'win32' }, async t => {
+  const h = setup(t);
+  const input = h.key('up');
+  const send = t.mock.method(h, 'send', msg => msg);
+  assert.equal(h.waitUi().after_id, undefined);
+  h.proc.stdout.push('{"id":1,"ok":true}\n');
+  await input;
+  assert.deepEqual(h.waitUi({ stable_ms: 70 }), { cmd: 'wait_ui', after_id: 1, wait: { stable_ms: 70 } });
+  h.abortPending();
+  assert.equal(h.waitUi().after_id, undefined);
+  send.mock.restore();
+});
+
 test('a broken input pipe promptly rejects pending jobs', async (t) => {
   const h = setup(t);
   const pending = h.send({ cmd: 'test' });

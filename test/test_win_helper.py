@@ -1,7 +1,9 @@
 """Windows helper regression tests. Set DSD_TEST_WIN_LIVE=1 for isolated Win32 checks."""
 import ctypes
+import json
 import os
 from pathlib import Path
+import random
 import sys
 import tempfile
 import threading
@@ -30,6 +32,23 @@ def tearDownModule():
 class CaptureTests(unittest.TestCase):
     def setUp(self):
         h._cap_last_result = None
+
+    def test_resize_matches_full_frame_across_band_boundaries(self):
+        for size, target in [((1920, 1080), (1750, 984)), ((3200, 2000), (1920, 1200)),
+                             ((3840, 2160), (1920, 1080)), ((2560, 1600), (1920, 1200))]:
+            with self.subTest(size=size), patch.object(h, "_RESIZE_THREADS", 6):
+                img = Image.frombytes("RGB", size, random.Random(42).randbytes(3 * size[0] * size[1]))
+                expected = img.resize(target, Image.LANCZOS)
+                self.assertEqual(h._resize_desktop(img, target).tobytes(), expected.tobytes())
+
+    def test_resize_fallbacks(self):
+        img = Image.new("RGB", (1920, 1080), "green")
+        for n, height in [(2, 720), (6, 719)]:
+            with patch.object(h, "_RESIZE_THREADS", n), patch.object(h, "_resize_pool") as pool:
+                self.assertEqual(h._resize_desktop(img, (1280, height)).size, (1280, height))
+                pool.assert_not_called()
+        with patch.object(h, "_RESIZE_THREADS", 6), patch.object(h, "_resize_pool", side_effect=RuntimeError):
+            self.assertEqual(h._resize_desktop(img, (1280, 720)).getpixel((3, 3)), (0, 128, 0))
 
     def test_sequential_captures_are_fresh_and_sample_windows_once(self):
         size = (800, 450)
@@ -123,7 +142,117 @@ class AppLookupTests(unittest.TestCase):
             self.assertEqual(h._resolve_installed("code"), (None, 0))
 
 
+class InputSafetyTests(unittest.TestCase):
+    def setUp(self):
+        # Mock the entire clipboard and input boundary, including delayed timers.
+        def install(target, key, **kwargs):
+            patcher = patch.object(target, key, **kwargs)
+            self.addCleanup(patcher.stop)
+            return patcher.start()
+
+        self.seq, self.content = 1, "original"
+        self.u = install(h, "user32")
+        self.u.GetForegroundWindow.return_value = 15
+        self.u.GetClipboardSequenceNumber.side_effect = lambda: self.seq
+        self.u.CountClipboardFormats.return_value = 1
+        install(h, "_clip_pending", new=None)
+        install(h, "_read_open_clipboard", side_effect=lambda: self.content)
+        self.writer = h._write_open_clipboard
+        self.write = install(h, "_write_open_clipboard", side_effect=self.copy)
+        self.tap = install(h, "_tap_key", return_value=True)
+        self.unicode = install(h, "_send_unicode_text", return_value=True)
+        install(h.threading, "Timer")
+        install(h.time, "sleep")
+
+    def copy(self, text):
+        self.content, self.seq = text, self.seq + 1
+        return True
+
+    def test_restore_never_overwrites_a_new_copy(self):
+        self.assertTrue(h._paste_text("first"))
+        self.copy("user copy")
+        h._restore_clipboard(h._clip_pending)
+        self.assertEqual(self.content, "user copy")
+
+    def test_consecutive_pastes_restore_only_the_original(self):
+        self.assertTrue(h._paste_text("first"))
+        previous = h._clip_pending
+        self.assertTrue(h._paste_text("second"))
+        h._restore_clipboard(previous)
+        self.assertEqual(self.content, "second")
+        h._restore_clipboard(h._clip_pending)
+        self.assertEqual(self.content, "original")
+
+    def test_nontext_clipboard_is_untouched(self):
+        self.content = None
+        self.assertEqual(h.do_type({"text": "你好"}, ())["method"], "unicode")
+        self.assertFalse(h._paste_text("one\ntwo"))
+        self.unicode.assert_called_once_with("你好")
+        self.write.assert_not_called()
+        self.tap.assert_not_called()
+
+    def test_focus_or_clipboard_changed_before_paste(self):
+        self.u.GetForegroundWindow.side_effect = [15, 16]
+        self.assertFalse(h._paste_text("test"))
+        self.u.GetForegroundWindow.side_effect = None
+        h.time.sleep.side_effect = lambda _: self.copy("new")
+        self.assertFalse(h._paste_text("test"))
+        self.tap.assert_not_called()
+
+    def test_failed_shortcuts_and_lost_search_focus_are_reported(self):
+        self.tap.return_value = False
+        self.assertFalse(h.do_key({"key": "enter"})["ok"])
+        self.assertFalse(h._paste_text("test"))
+        self.tap.return_value = True
+        with patch.object(h, "_search_ui_focused", side_effect=[True, False]):
+            self.assertFalse(h.do_spotlight({"query": "example"})["ok"])
+        self.unicode.assert_not_called()
+
+    def test_clipboard_allocation_is_freed_on_failure(self):
+        with patch.object(h, "kernel32") as k, patch.object(h.ctypes, "memmove"):
+            k.GlobalAlloc.return_value = 88
+            self.u.SetClipboardData.return_value = None
+            self.assertFalse(self.writer("abc"))
+            k.GlobalFree.assert_called_once_with(88)
+
+    def test_ax_action_rejects_a_different_foreground_window_or_process(self):
+        el = Mock()
+        with patch.object(h, "_ax_store", {"e1": (15, 20, el)}):
+            for pid, hwnd in [(20, 16), (21, 15)]:
+                with patch.object(h, "front_info", return_value=({"pid": pid}, hwnd)):
+                    self.assertEqual(h.do_axact({"ref": "e1", "act": "focus"})["error"], "stale_ref")
+        el.SetFocus.assert_not_called()
+
+
 class ActivityTests(unittest.TestCase):
+    def test_event_during_input_survives_until_the_matching_batch_wait(self):
+        replies = []
+        def send(obj):
+            ready = threading.Event()
+            def collect(rid, response):
+                replies.append((rid, response))
+                ready.set()
+            with patch.object(h, "emit_response", side_effect=collect):
+                h.handle_line(json.dumps(obj))
+                self.assertTrue(ready.wait(2))
+            return replies[-1][1]
+
+        with patch.object(h, "_recent_input", None), \
+             patch.object(h, "do_key", side_effect=lambda _: h._bump("visual") or {"ok": True}):
+            self.assertTrue(send({"cmd": "key", "id": 8})["ok"])
+            result = send({"cmd": "wait_ui", "id": 9, "after_id": 8, "wait": {"stable_ms": 10}})
+            self.assertEqual(result["status"], "confirmed")
+            self.assertEqual(result["source"], "visual")
+            self.assertGreaterEqual(result["elapsed_ms"], 10)
+            self.assertIsNone(h._recent_input)
+
+    def test_unrelated_or_old_input_does_not_confirm_a_new_wait(self):
+        for age, after, rid in [(1.0, 8, 9), (0, 7, 8), (0, 8, 10), (0, None, 9)]:
+            recent = (8, time.monotonic() - age, (1, 2, 3))
+            with patch.object(h, "_recent_input", recent):
+                fallback = (2, 3, 4)
+                self.assertEqual(h._wait_ui_base({"id": rid, "after_id": after}, fallback), fallback)
+
     def test_wait_deadlines_and_sources(self):
         base = h._snapshot_seqs()
         self.assertEqual(h.wait_for_change({"nochange_ms": 20}, base)["status"], "no_change")

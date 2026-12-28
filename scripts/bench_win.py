@@ -5,11 +5,13 @@ primary display in memory. No images, titles or control values are printed.
 """
 import argparse
 import importlib.util
+import json
 import math
 import os
 from pathlib import Path
 import statistics
 import tempfile
+import threading
 import time
 from unittest.mock import patch
 
@@ -82,6 +84,31 @@ def lookup_batch(pair, n):
         compare("exact lookup, 200 apps, ms/query", pair, lookup, n)
 
 
+def early_change(mod, i):
+    """One synthetic visual event during input, no later events or real keyboard calls."""
+    def simulated_key(_):
+        mod._bump("visual")
+        return {"ok": True}
+
+    def request(cmd, rid, **kwargs):
+        ready = threading.Event()
+        def response(_, result):
+            assert result["ok"]
+            ready.set()
+
+        with patch.object(mod, "emit_response", response):
+            mod.handle_line(json.dumps(dict(cmd=cmd, id=rid, **kwargs)))
+            if not ready.wait(3):
+                raise RuntimeError("helper did not respond")
+
+    with patch.object(mod, "do_key", simulated_key):
+        rid = 100 + i * 2
+        request("key", rid)
+        start = time.perf_counter()
+        request("wait_ui", rid + 1, after_id=rid, wait={"stable_ms": 70, "nochange_ms": 200, "max_ms": 400})
+        return time.perf_counter() - start
+
+
 def main(pair, args):
     lookup_batch(pair, args.n)
     for size, k in [((640, 360), 1.0), ((1152, 720), 1.125), ((1749, 984), 1749/1536),
@@ -106,7 +133,7 @@ def main(pair, args):
             compare(f"rulers + pointer {w}x{h}", pair, annotate, args.n)
     print("All 30 overlay comparisons are byte-identical.")
 
-    for size in [(1920, 1080), (3200, 2000)]:
+    for size in [(1920, 1080), (3200, 2000), (3840, 2160)]:
         raw = frame(size).tobytes("raw", "BGRX")
         a, b = [render(m, raw, size)[1] for m in pair]
         for key in ("desktop_dim", "canvas_dim", "mouse_px", "full_px", "mime", "desktop_b64"):
@@ -114,6 +141,7 @@ def main(pair, args):
                 raise AssertionError(f"different {key} at {size}")
         compare(f"BGRX through JPEG/base64 {size}", pair, lambda m, i: render(m, raw, size)[0], args.n)
 
+    compare("wait_ui after a simulated change during input", pair, early_change, args.n)
     if args.live:
         compare(f"live GDI through base64 {pair[1].primary_size()}", pair,
                 lambda m, i: capture(m)[0], args.n)
