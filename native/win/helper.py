@@ -12,11 +12,13 @@ Kept dependency-light: Python 3.11+ with pillow + comtypes. The Electron main
 process resolves this script through lib/platform.js (`helperCommand`).
 """
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import ctypes.wintypes as wt
-import gc
+import functools
 import io
 import json
+import math
 import os
 import re
 import subprocess
@@ -183,6 +185,9 @@ user32.GetWindowThreadProcessId.restype = wt.DWORD
 user32.OpenClipboard.argtypes = [wt.HWND]
 user32.CloseClipboard.argtypes = []
 user32.EmptyClipboard.argtypes = []
+user32.GetClipboardSequenceNumber.argtypes = []
+user32.GetClipboardSequenceNumber.restype = wt.DWORD
+user32.CountClipboardFormats.argtypes = []
 user32.GetClipboardData.argtypes = [wt.UINT]
 user32.GetClipboardData.restype = wt.HANDLE
 user32.SetClipboardData.argtypes = [wt.UINT, wt.HANDLE]
@@ -209,6 +214,8 @@ kernel32.GlobalAlloc.restype = wt.HGLOBAL
 kernel32.GlobalLock.argtypes = [wt.HGLOBAL]
 kernel32.GlobalLock.restype = ctypes.c_void_p
 kernel32.GlobalUnlock.argtypes = [wt.HGLOBAL]
+kernel32.GlobalFree.argtypes = [wt.HGLOBAL]
+kernel32.GlobalFree.restype = wt.HGLOBAL
 kernel32.GlobalSize.argtypes = [wt.HGLOBAL]
 kernel32.GlobalSize.restype = ctypes.c_size_t
 kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
@@ -490,7 +497,13 @@ def _collect_windows(include_minimized=False, exclude_pid=-1, exclude_owners=Non
         own.add(int(exclude_pid))
     ex_owners = set((o or "").strip().lower() for o in (exclude_owners or []) if o)
     out = []
-    sw, sh = primary_size()
+    processes = {}
+
+    def lookup(pid):
+        # Reuse process metadata only for this enumeration. PIDs can be recycled.
+        if pid not in processes:
+            processes[pid] = proc_bundle(pid)
+        return processes[pid]
 
     def cb(hwnd, lparam):
         if len(out) >= limit:
@@ -513,7 +526,7 @@ def _collect_windows(include_minimized=False, exclude_pid=-1, exclude_owners=Non
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             if pid.value in own:
                 return True
-            bundle, _path, name = proc_bundle(pid.value)
+            bundle, _path, name = lookup(pid.value)
             if not bundle or bundle in SKIP_BASES:
                 return True
             if bundle in ex_owners or name.lower() in ex_owners:
@@ -525,7 +538,7 @@ def _collect_windows(include_minimized=False, exclude_pid=-1, exclude_owners=Non
                     if child:
                         cpid = wt.DWORD(0)
                         user32.GetWindowThreadProcessId(child, ctypes.byref(cpid))
-                        cb2, _p2, cn = proc_bundle(cpid.value)
+                        cb2, _p2, cn = lookup(cpid.value)
                         if cb2:
                             bundle, name = cb2, cn
                 except Exception:
@@ -738,6 +751,13 @@ def installed_apps():
         return _installed_cache
 
 
+_ALIAS_PATTERNS = tuple(
+    (k, v, None if re.search(r"[\u4e00-\u9fff]", k) else
+     re.compile(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])"))
+    for k, v in ALIASES.items()
+)
+
+
 def _query_variants(q):
     """把用户/模型写的 App 名归一成候选查询词（原词 + 别名）。
 
@@ -759,13 +779,11 @@ def _query_variants(q):
         a = ALIASES[low]
         if a not in vs:
             vs.append(a)
-    for k, v in ALIASES.items():
+    for k, v, pattern in _ALIAS_PATTERNS:
         if k == low or v in vs:
             continue
-        if re.search(r"[\u4e00-\u9fff]", k):
-            if k in low:
-                vs.append(v)
-        elif re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", low):
+        matches = k in low if pattern is None else pattern.search(low)
+        if matches:
             vs.append(v)
     return vs
 
@@ -824,15 +842,41 @@ def _app_names(a):
     return names
 
 
-def _resolve_installed(name):
-    """在已安装 App 列表里按匹配分选最合适的一项，返回 (app, score)。"""
-    qs = _query_variants(name)
+_installed_index = None
+
+
+def _indexed_apps():
+    """Index the same immutable snapshot that installed_apps() uses for sysinfo."""
+    global _installed_index
+    apps = installed_apps()
+    with _installed_lock:
+        if _installed_index is None or _installed_index[0] is not apps:
+            names = [_app_names(a) for a in apps]
+            exact = {}
+            for i, variants in enumerate(names):
+                rank = (len(apps[i].get("name") or ""), i)
+                for value in variants:
+                    key = value.strip().replace(" ", "")
+                    if key and (key not in exact or rank < exact[key]):
+                        exact[key] = rank
+            _installed_index = apps, names, exact
+        return _installed_index
+
+
+def _resolve_installed(name, qs=None):
+    """Preserve the original score, shortest-name and stable-order tie breakers."""
+    qs = _query_variants(name) if qs is None else qs
     if not qs:
         return None, 0
+    apps, names, exact = _indexed_apps()
+    hits = [exact.get(q.strip().replace(" ", "")) for q in qs]
+    match = min((rank for rank in hits if rank is not None), default=None)
+    if match is not None:
+        return apps[match[1]], 100
     best = None
     best_key = None
-    for idx, a in enumerate(installed_apps()):
-        sc = _score_names(qs, _app_names(a))
+    for idx, a in enumerate(apps):
+        sc = _score_names(qs, names[idx])
         if not sc:
             continue
         key = (-sc, len(a.get("name") or ""), idx)
@@ -1101,7 +1145,7 @@ def _tap_key(vk, mods):
     arr.append(_vk_down(vk, True))
     for m in reversed(mods):
         arr.append(_vk_down(m, True))
-    _send_inputs(arr)
+    return _send_inputs(arr) == len(arr)
 
 
 def _parse_key_spec(spec):
@@ -1129,15 +1173,17 @@ def _parse_key_spec(spec):
 
 
 def _send_unicode_text(text):
-    arr = []
     data = text.encode("utf-16-le")
-    for i in range(0, len(data), 2):
-        cu = int.from_bytes(data[i:i + 2], "little")
-        arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE))
-        arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-    # send in chunks to avoid overly large arrays
-    for i in range(0, len(arr), 64):
-        _send_inputs(arr[i:i + 64])
+    # Keep temporary INPUT arrays bounded, even for long queries.
+    for start in range(0, len(data), 64):
+        arr = []
+        for i in range(start, min(start + 64, len(data)), 2):
+            cu = int.from_bytes(data[i:i + 2], "little")
+            arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE))
+            arr.append(_key_input(scan=cu, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+        if _send_inputs(arr) != len(arr):
+            return False
+    return True
 
 
 # ---- clipboard helpers ----
@@ -1153,65 +1199,106 @@ def _clip_open_retry():
     return False
 
 
-def _clip_get_text():
+# Protected by _action_lock. Never undo a newer copy made by the user or another app.
+_clip_pending = None
+
+
+def _read_open_clipboard():
     if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
         return None
-    if not _clip_open_retry():
-        return None
+    h = user32.GetClipboardData(CF_UNICODETEXT)
+    p = kernel32.GlobalLock(h) if h else None
+    if not p:
+        raise OSError("clipboard text unavailable")
     try:
-        h = user32.GetClipboardData(CF_UNICODETEXT)
-        if not h:
-            return None
-        p = kernel32.GlobalLock(h)
-        if not p:
-            return None
-        try:
-            return ctypes.wstring_at(p)
-        finally:
-            kernel32.GlobalUnlock(h)
+        return ctypes.wstring_at(p, kernel32.GlobalSize(h) // 2).partition("\x00")[0]
     finally:
-        user32.CloseClipboard()
+        kernel32.GlobalUnlock(h)
 
 
-def _clip_set_text(text):
-    if not _clip_open_retry():
+def _write_open_clipboard(text):
+    if text is None:
+        return bool(user32.EmptyClipboard())
+    data = (text + "\x00").encode("utf-16-le")
+    h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+    if not h:
         return False
     try:
-        user32.EmptyClipboard()
-        if text is None:
-            return True
-        data = (text + "\x00").encode("utf-16-le")
-        h = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-        if not h:
-            return False
         p = kernel32.GlobalLock(h)
         if not p:
             return False
-        ctypes.memmove(p, data, len(data))
-        kernel32.GlobalUnlock(h)
-        if not user32.SetClipboardData(CF_UNICODETEXT, h):
+        try:
+            ctypes.memmove(p, data, len(data))
+        finally:
+            kernel32.GlobalUnlock(h)
+        if not user32.EmptyClipboard() or not user32.SetClipboardData(CF_UNICODETEXT, h):
             return False
+        h = None  # ownership transferred to Windows
         return True
     finally:
-        user32.CloseClipboard()
+        if h:
+            kernel32.GlobalFree(h)
+
+
+def _restore_clipboard(pending):
+    global _clip_pending
+    with _action_lock:
+        if pending is not _clip_pending:
+            return
+        _clip_pending = None
+        if not _clip_open_retry():
+            return
+        try:
+            if user32.GetClipboardSequenceNumber() == pending[0]:
+                _write_open_clipboard(pending[1])
+        finally:
+            user32.CloseClipboard()
 
 
 def _paste_text(text, restore=True):
-    old = _clip_get_text() if restore else None
-    if not _clip_set_text(text):
+    global _clip_pending
+    target = user32.GetForegroundWindow()
+    if not target or not _clip_open_retry():
         return False
-    time.sleep(0.04)
-    _tap_key(ord("V"), [0x11])  # Ctrl+V
-    time.sleep(0.09)
+    try:
+        seq = user32.GetClipboardSequenceNumber()
+        # Consecutive pastes should restore the original, not an intermediate command.
+        if not seq:
+            return False
+        if _clip_pending and _clip_pending[0] == seq:
+            old = _clip_pending[1]
+            nontext = False
+        else:
+            old = _read_open_clipboard()
+            nontext = old is None and user32.CountClipboardFormats() > 0
+        if not nontext:
+            if not _write_open_clipboard(text):
+                if user32.GetClipboardSequenceNumber() != seq:
+                    _write_open_clipboard(old)
+                return False
+            seq = user32.GetClipboardSequenceNumber()
+    except OSError:
+        return False
+    finally:
+        user32.CloseClipboard()
+
+    if nontext:
+        # Leave files/images intact. Never turn a newline or tab into an input action.
+        if text.isprintable() and target == user32.GetForegroundWindow() and _send_unicode_text(text):
+            return "unicode"
+        return False
     if restore:
-        def _restore():
-            time.sleep(0.9)
-            try:
-                _clip_set_text(old)
-            except Exception:
-                pass
-        threading.Thread(target=_restore, daemon=True).start()
-    return True
+        _clip_pending = (seq, old)
+        timer = threading.Timer(1.03, _restore_clipboard, args=(_clip_pending,))
+        timer.daemon = True
+        timer.start()
+    time.sleep(0.04)
+    if target != user32.GetForegroundWindow() or user32.GetClipboardSequenceNumber() != seq:
+        return False
+    if not _tap_key(ord("V"), [0x11]):  # Ctrl+V
+        return False
+    time.sleep(0.09)
+    return "paste"
 
 
 def _send_backspace_taps(n):
@@ -1227,11 +1314,7 @@ def _send_backspace_taps(n):
 # ---------------------------------------------------------------------------
 # Screen capture
 # ---------------------------------------------------------------------------
-# GDI 对象不是线程安全的：capture（主线程）与 _frame_watcher（独立线程）并发调用
-# BitBlt / StretchBlt / GetDIBits 时，BMP 可能被另一线程 DeleteObject，GDI 内部句柄表
-# 被并发改写 → 偶发访问冲突（进程 0xC0000005 退出，上层看到「helper exited (code=3221225477)」）。
-# 用一把锁把所有 GDI 抓屏串行化；每个线程用缓存的 memory DC（已选中 1x1 位图），
-# 每次抓屏挑一张新离屏位图，结束后解除选择，避免共享位图被删时 DC 仍引用它。
+# 抓屏与缩略图共用同一把锁。命令线程是短命的，每次调用都必须释放自己的 DC 和位图。
 _capture_lock = threading.Lock()
 
 
@@ -1264,83 +1347,65 @@ gdi32.DeleteObject.restype = wt.BOOL
 gdi32.GetObjectType.argtypes = [wt.HGDIOBJ]
 gdi32.GetObjectType.restype = wt.UINT
 
-# GDI 抓屏用的「每线程 memory DC」：dc 里始终选着一张 1x1 占位位图，结束时只删离屏位图不删 DC，
-# 下一次直接复用 DC（省掉频繁 CreateCompatibleDC/DeleteDC，也避免 DC 被删除时仍有位图被选中）。
-_gdi_tls = threading.local()
-_gdi_dc_pool = []  # 保留引用直到进程结束（进程退出时 OS 回收）
-
-
-def _thread_mem_dc(screen_dc):
-    """Return (mem_dc, placeholder_bmp) for the calling thread: a compatible DC with a 1x1 bitmap
-    selected, reused across captures. Caller must hold _capture_lock."""
-    dc = getattr(_gdi_tls, "mem_dc", None)
-    if dc:
-        return dc, getattr(_gdi_tls, "one_by_one", 0)
-    dc = gdi32.CreateCompatibleDC(screen_dc)
-    if not dc:
-        raise RuntimeError("CreateCompatibleDC failed")
-    one = gdi32.CreateCompatibleBitmap(screen_dc, 1, 1)
-    if not one:
-        gdi32.DeleteDC(dc)
-        raise RuntimeError("CreateCompatibleBitmap(1x1) failed")
-    gdi32.SelectObject(dc, one)
-    _gdi_dc_pool.append((dc, one))
-    _gdi_tls.mem_dc = dc
-    _gdi_tls.one_by_one = one
-    return dc, one
+gdi32.CreateDIBSection.argtypes = [wt.HDC, ctypes.c_void_p, wt.UINT, ctypes.POINTER(ctypes.c_void_p), wt.HANDLE, wt.DWORD]
+gdi32.CreateDIBSection.restype = wt.HBITMAP
+gdi32.GdiFlush.argtypes = []
+gdi32.GdiFlush.restype = wt.BOOL
 
 
 def _capture_rgb_locked(dst_w=None, dst_h=None):
-    """GDI 全屏抓取（持有 _capture_lock 时调用）。
-    dst_w/dst_h 给定时返回缩放后的 RGB 缩略图（同一 DC 上按目标尺寸建位图，直接 StretchBlt），
-    否则返回物理分辨率原图。返回 (w, h, bytes)；失败抛 RuntimeError。
-    使用 GetDIBits 时先 SelectObject(mem, 占位位图) 把离屏位图解除选中，再 GetDIBits，
-    避免「位图仍被选中时 GetDIBits」在部分驱动上返回 0 行（GD_ERROR），也避免图形驱动并发。"""
+    """Read a top-down BGRX frame under _capture_lock. Never return borrowed GDI memory."""
     sw, sh = primary_size()
     tw, th = dst_w or sw, dst_h or sh
+    bi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), tw, -th, 1, 32)
     screen_dc = user32.GetDC(None)
     if not screen_dc:
         raise RuntimeError("GetDC failed")
-    bmp = 0
-    mem = 0
+    mem = bmp = old = None
     try:
-        mem, one = _thread_mem_dc(screen_dc)
-        bmp = gdi32.CreateCompatibleBitmap(screen_dc, tw, th)
+        mem = gdi32.CreateCompatibleDC(screen_dc)
+        if not mem:
+            raise RuntimeError("CreateCompatibleDC failed")
+        bits = ctypes.c_void_p()
+        bmp = gdi32.CreateDIBSection(screen_dc, ctypes.byref(bi), DIB_RGB_COLORS, ctypes.byref(bits), None, 0)
         if not bmp:
-            raise RuntimeError("CreateCompatibleBitmap failed")
-        gdi32.SelectObject(mem, bmp)
+            # Some display drivers only support capture into a compatible bitmap.
+            bits = None
+            bmp = gdi32.CreateCompatibleBitmap(screen_dc, tw, th)
+        if not bmp:
+            raise RuntimeError("Cannot allocate capture bitmap")
+        old = gdi32.SelectObject(mem, bmp)
+        if not old:
+            raise RuntimeError("SelectObject failed")
         if (tw, th) == (sw, sh):
             ok = gdi32.BitBlt(mem, 0, 0, tw, th, screen_dc, 0, 0, SRCCOPY_CAPTURE)
         else:
-            gdi32.SetStretchBltMode(mem, 3)  # HALFTONE
+            gdi32.SetStretchBltMode(mem, 3)  # COLORONCOLOR
             ok = gdi32.StretchBlt(mem, 0, 0, tw, th, screen_dc, 0, 0, sw, sh, SRCCOPY_CAPTURE)
         if not ok:
-            err = ctypes.get_last_error()
-            raise RuntimeError("BitBlt failed (gle=%d)" % err)
-        # 解除离屏位图选中后再 GetDIBits（保留占位位图选中，DC 不处于无位图状态）
-        gdi32.SelectObject(mem, one)
-        bi = BITMAPINFOHEADER()
-        bi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-        bi.biWidth = tw
-        bi.biHeight = -th  # top-down
-        bi.biPlanes = 1
-        bi.biBitCount = 32
-        bi.biCompression = 0
-        buf = ctypes.create_string_buffer(tw * th * 4)
+            raise RuntimeError("BitBlt failed (gle=%d)" % ctypes.get_last_error())
+        size = tw * th * 4
+        if bits:
+            # GDI can batch writes. Flush before the CPU reads the section, then own the bytes.
+            if not gdi32.GdiFlush():
+                raise RuntimeError("GdiFlush failed")
+            return tw, th, ctypes.string_at(bits, size)
+        if not gdi32.SelectObject(mem, old):
+            raise RuntimeError("Cannot deselect capture bitmap")
+        old = None
+        buf = ctypes.create_string_buffer(size)
         lines = gdi32.GetDIBits(mem, bmp, 0, th, buf, ctypes.byref(bi), DIB_RGB_COLORS)
         if lines != th:
             raise RuntimeError("GetDIBits failed (%d lines, gle=%d)" % (lines, ctypes.get_last_error()))
         return tw, th, buf.raw
     finally:
-        try:
-            if bmp:
-                gdi32.DeleteObject(bmp)
-        except Exception:
-            pass
-        try:
-            user32.ReleaseDC(None, screen_dc)
-        except Exception:
-            pass
+        if old:
+            gdi32.SelectObject(mem, old)
+        if mem:
+            gdi32.DeleteDC(mem)
+        if bmp:
+            gdi32.DeleteObject(bmp)
+        user32.ReleaseDC(None, screen_dc)
 
 
 def _grab_primary_rgb():
@@ -1384,9 +1449,9 @@ def _prerender_fonts():
         pass
 
 
-def _draw_rulers(img, k):
-    """0-1000 normalized rulers on left and bottom edges (white ticks/labels on translucent gray strips)."""
-    w, h = img.size
+@functools.lru_cache(maxsize=1)
+def _ruler_strips(w, h, k):
+    """Only cache the static artwork, never the desktop under it."""
     L = int(round(42.0 * k))
     T = int(round(24.0 * k))
     overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -1422,8 +1487,18 @@ def _draw_rulers(img, k):
             tx = max(1, L - 6.0 * k - tw)
             ty = min(h - th - 1, max(1, cy - th / 2))
             d.text((tx, ty), s, font=font, fill=white)
-    out = Image.alpha_composite(img.convert("RGBA"), overlay)
-    return out.convert("RGB")
+    # Include ticks outside the strips. Do not blend the bottom left corner twice.
+    left = min(w, L + int(round(5 * k)) + lw + 1)
+    bottom = max(0, h - T - int(round(5 * k)) - lw - 1)
+    boxes = ((0, 0, left, h), (left, bottom, w, h))
+    return tuple((box, overlay.crop(box)) for box in boxes if box[2] > box[0])
+
+
+def _draw_rulers(img, k):
+    """Composite in place on the private, resized RGB frame."""
+    for box, strip in _ruler_strips(*img.size, k):
+        img.paste(strip, box, strip)
+    return img
 
 
 def _draw_mouse_marker(img, px, py, k):
@@ -1435,19 +1510,25 @@ def _draw_mouse_marker(img, px, py, k):
     tip_x = float(px) + hw * 0.375
     tip_y = float(py) + hw * 0.927
     shape = [(0, 0), (0, 17.0), (4.0, 13.2), (6.9, 19.6), (9.6, 18.4), (6.8, 12.2), (11.8, 12.2)]
-    pts = [(tip_x + x * s, tip_y + y * s) for (x, y) in shape]
-    base = img.convert("RGBA")
-    # soft drop shadow
-    shadow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    # Limit all RGBA work to the pointer and its blur support. Clip at the real
+    # image edge so Pillow applies the same edge extension as on a full canvas.
+    radius = 7.0 * s / 3.0
+    pad = int(4 * radius + line_w + s + 2)
+    left, top = max(0, px - pad), max(0, py - pad)
+    box = (left, top, min(w, px + int(11.8 * s) + pad), min(h, py + int(19.6 * s) + pad))
+    pts = [(tip_x + x * s - left, tip_y + y * s - top) for x, y in shape]
+    base = img.crop(box).convert("RGBA")
+    shadow = Image.new("RGBA", base.size, (0, 0, 0, 0))
     sd = ImageDraw.Draw(shadow)
     off = (2.0 * s / 3.0, 3.0 * s / 3.0)
     sd.polygon([(x + off[0], y + off[1]) for (x, y) in pts], fill=(0, 0, 0, 160))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(7.0 * s / 3.0))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius))
     base = Image.alpha_composite(base, shadow)
     d = ImageDraw.Draw(base)
     d.polygon(pts, fill=(255, 255, 255, 255))
     d.line(pts + [pts[0]], fill=(8, 8, 13, 255), width=max(1, int(round(line_w))), joint="curve")
-    return base.convert("RGB")
+    img.paste(base, box)
+    return img
 
 
 def _jpeg_b64(img, quality=68):
@@ -1469,48 +1550,23 @@ def quick_app_state():
 
 
 _cap_serial_lock = threading.Lock()
-_cap_last_done_at = [0.0]
-_cap_last_result = [None]  # (t_done, dict) 最近一张完整抓屏结果，供并发去重使用
-_CAP_SHARE_MS = 900.0       # 与 Node 侧 _capShare 一致：并发调用若发现刚出过图，直接复用（不重复 GDI+编码）
+_cap_last_result = None  # (monotonic completion time, successful response)
+_CAPTURE_FALLBACK_SECONDS = 5.0
 
 
 def _do_capture_serialized(obj):
-    """Serialize the whole do_capture() (GDI + Pillow + base64) so two concurrent captures never
-    pile up their heavy paths (Pillow/GDI) on a loaded machine.
-
-    并发去重：如果上一张图在 _CAP_SHARE_MS 内刚完成，且没有「必须新抓」的标记（obj.force=1），
-    直接复用上一张结果（标注 share=true）。典型场景：Agent 主循环抓屏的同时，别处（多为
-    wait_ui/缩略图或上一轮超时重试）也在抓屏；复用同帧可避免重复整屏编码、也避免排队拖到超时。
-
-    超时：真实抓屏在重负载下可能卡在 GDI/Pillow 里较久；这里给锁等待设上限（1.2s 拿不到锁
-    就直接返回 busy，让 Node 侧用上一张；不占满 8s 超时预算、避免「helper timeout」）。
-    真正 do_capture() 一次只跑一个，且用 _capture_done_fallback 兜底：若 5s 内没出结果，
-    返回上一张成功结果（标 stale=true），绝不把整轮 Agent 拖死在抓屏上。"""
-    if not obj.get("force"):
-        last = _cap_last_result[0]
-        if last is not None and (time.time() - last[0]) * 1000.0 <= _CAP_SHARE_MS:
-            r = dict(last[1]); r["share"] = True
-            return r
-    # 锁等待 1.2s：拿不到（另一张抓屏正在跑）就返回 busy（Node 侧拿上一张或重试）
-    ok_lock = _cap_serial_lock.acquire(timeout=1.2)
-    if not ok_lock:
+    """Only coalesce overlapping requests. A later action can change the screen in <900 ms."""
+    global _cap_last_result
+    previous = _cap_last_result
+    if not _cap_serial_lock.acquire(timeout=1.2):
         return {"ok": False, "error": "capture_busy"}
     try:
-        if not obj.get("force"):
-            last = _cap_last_result[0]
-            if last is not None and (time.time() - last[0]) * 1000.0 <= _CAP_SHARE_MS:
-                r = dict(last[1]); r["share"] = True
-                return r
+        if not obj.get("force") and _cap_last_result is not previous:
+            return dict(_cap_last_result[1], share=True)
         res = do_capture(obj)
         if res.get("ok"):
-            # 用实际成功完成的时间打点（这张图是此刻拍的）
-            t_done = time.time()
-            try:
-                res["app_snapshot"] = quick_app_state()
-            except Exception:
-                pass
-            # 只保留一份最近结果，避免每次抓屏都把上一张大 base64 字典留在内存里（内存压力→卡顿）
-            _cap_last_result[0] = (t_done, res)
+            # do_capture already sampled the foreground and window list beside the grab.
+            _cap_last_result = (time.monotonic(), res)
         return res
     finally:
         _cap_serial_lock.release()
@@ -1518,16 +1574,44 @@ def _do_capture_serialized(obj):
 
 def _capture_done_fallback():
     """最近一张成功抓屏（可能略旧）——抓屏失败/超时时的兜底，绝不把 Agent 拖死。"""
-    last = _cap_last_result[0]
-    if last is None:
+    last = _cap_last_result
+    if last is None or time.monotonic() - last[0] > _CAPTURE_FALLBACK_SECONDS:
         return None
-    r = dict(last[1])
-    r["stale"] = True
+    # Keep the snapshot paired with its actual screen, including its original timestamp.
+    return dict(last[1], stale=True)
+
+
+_RESIZE_THREADS = min(6, (os.cpu_count() or 1) // 2)
+
+
+@functools.lru_cache(maxsize=1)
+def _resize_pool():
+    return ThreadPoolExecutor(max_workers=_RESIZE_THREADS, thread_name_prefix="resize")
+
+
+def _resize_desktop(src, size):
+    """Split only at integral row boundaries in both images, preserving Lanczos sampling."""
+    sw, sh = src.size
+    w, h = size
+    units = math.gcd(sh, h)
+    workers = min(_RESIZE_THREADS, units)
+    if workers < 3 or sw * sh < 1_500_000 or w >= sw or h >= sh:
+        return src.resize(size, Image.LANCZOS)
+
+    def band(i):
+        lo, hi = i * units // workers, (i + 1) * units // workers
+        # A box on the full RGB frame lets Pillow sample across both seams.
+        box = (0, lo * sh // units, sw, hi * sh // units)
+        return lo * h // units, src.resize((w, (hi - lo) * h // units), Image.LANCZOS, box=box)
+
     try:
-        r["app_snapshot"] = quick_app_state()
-    except Exception:
-        pass
-    return r
+        result = Image.new("RGB", size)
+        for y, strip in _resize_pool().map(band, range(workers)):
+            result.paste(strip, (0, y))
+        return result
+    except RuntimeError:
+        # Worker creation can fail on resource-constrained desktops or at shutdown.
+        return src.resize(size, Image.LANCZOS)
 
 
 def do_capture(_obj):
@@ -1538,7 +1622,8 @@ def do_capture(_obj):
     try:
         sw, sh, raw = _grab_primary_rgb()
         _mark("grab")
-        full = Image.frombuffer("RGB", (sw, sh), raw, "raw", "BGRX", 0, 1).copy()
+        full = Image.frombytes("RGB", (sw, sh), raw, "raw", "BGRX", 0, 1)
+        del raw
         _mark("frombuf")
         t_cap = time.time()
         app_snap = quick_app_state()
@@ -1565,7 +1650,8 @@ def do_capture(_obj):
         outH = int(round(outW * float(sh) / float(sw)))
         kRef = max(640.0, min(float(sw), min(1536.0, float(int(round(sw * 1024.0 / 1264.0))))))
         k = max(1.0, outW / kRef)
-        img = full.resize((outW, outH), Image.LANCZOS)
+        img = _resize_desktop(full, (outW, outH))
+        del full
         _mark("resize")
         img = _draw_rulers(img, k)
         _mark("rulers")
@@ -1592,51 +1678,64 @@ frame_seq = 0
 ax_seq = 0
 ws_seq = 0
 frame_ready = False
-last_change_kind = "none"
-_seq_lock = threading.Lock()
+_seq_changed = threading.Condition()
+_frame_activity = threading.Condition()
+_frame_active_until = 0.0
 
 
 def _bump(kind):
-    global frame_seq, ax_seq, ws_seq, last_change_kind
-    with _seq_lock:
+    global frame_seq, ax_seq, ws_seq
+    with _seq_changed:
         if kind == "visual":
             frame_seq += 1
         elif kind == "ax":
             ax_seq += 1
         else:
             ws_seq += 1
-        last_change_kind = kind
+        _seq_changed.notify_all()
 
 
 def _snapshot_seqs():
-    with _seq_lock:
+    with _seq_changed:
         return (frame_seq, ax_seq, ws_seq)
 
 
 def _grab_thumb():
-    """Tiny 96x54 thumbnail bytes for frame-diff detection (fast StretchBlt).
-    (实现已合并到 _capture_rgb_locked：与 capture 共用 _capture_lock 和线程 memory DC，
-   防止 GDI 位图并发访问导致的访问冲突崩溃；此处保留函数名防止外部引用。)"""
+    """96x54 StretchBlt sample, serialized with full-size captures."""
     with _capture_lock:
         _w, _h, raw = _capture_rgb_locked(96, 54)
         return raw
+
+
+def _watch_frames(seconds=0.5):
+    """Wake the slow idle sampler before input and keep it warm through wait_ui."""
+    global _frame_active_until
+    with _frame_activity:
+        now = time.monotonic()
+        if now >= _frame_active_until:
+            _frame_activity.notify()
+        _frame_active_until = max(_frame_active_until, now + seconds)
 
 
 def _frame_watcher():
     global frame_ready
     prev = None
     while True:
+        delay = 0.033
         try:
             cur = _grab_thumb()
-            if prev is None:
-                prev = cur
-                frame_ready = True
-            elif cur != prev:
-                prev = cur
+            if prev is not None and cur != prev:
                 _bump("visual")
-            time.sleep(0.033)
+            prev = cur
+            frame_ready = True
         except Exception:
-            time.sleep(0.1)
+            delay = 0.1
+        with _frame_activity:
+            if time.monotonic() < _frame_active_until:
+                _frame_activity.wait(delay)
+            else:
+                # Still maintain status while idle, but don't continuously read the GPU.
+                _frame_activity.wait(1.0)
 
 
 WINEVENTPROC = ctypes.WINFUNCTYPE(None, wt.HANDLE, wt.DWORD, wt.HWND, wt.LONG, wt.LONG, wt.DWORD, wt.DWORD)
@@ -1698,7 +1797,8 @@ def wait_for_change(spec, base):
     except Exception:
         nochange_ms = 200
     nochange_ms = min(nochange_ms, max_ms)
-    t0 = time.time()
+    _watch_frames(max_ms / 1000.0)
+    t0 = time.monotonic()
     first_t = None
     last_t = None
     first_src = "none"
@@ -1706,8 +1806,7 @@ def wait_for_change(spec, base):
     last_seen = base
     while True:
         cur = _snapshot_seqs()
-        now = time.time()
-        changed = (cur != base)
+        now = time.monotonic()
         if cur != last_seen:
             src = "visual" if cur[0] != last_seen[0] else ("ax" if cur[1] != last_seen[1] else "app")
             last_src = src
@@ -1728,7 +1827,12 @@ def wait_for_change(spec, base):
             if first_t is not None:
                 return {"ok": True, "status": "animating", "source": last_src, "elapsed_ms": int(round(elapsed)), "changed": True}
             return {"ok": True, "status": "no_change", "source": "none", "elapsed_ms": int(round(elapsed)), "changed": False}
-        time.sleep(0.012)
+        # Sleep to the next deadline. Recheck under the lock so an event between
+        # reading the counters and going to sleep cannot be lost.
+        deadline = last_t + stable_ms / 1000.0 if first_t is not None else t0 + nochange_ms / 1000.0
+        with _seq_changed:
+            if (frame_seq, ax_seq, ws_seq) == cur:
+                _seq_changed.wait(min(deadline, t0 + max_ms / 1000.0) - time.monotonic())
 
 
 # ---------------------------------------------------------------------------
@@ -1737,7 +1841,7 @@ def wait_for_change(spec, base):
 UI_A = None
 _uia_lock = threading.Lock()
 _ax_store = {}
-_ax_last_tree = []
+_ax_busy = threading.Lock()
 CTRL_TYPE_NAMES = {
     50000: "Button", 50001: "Calendar", 50002: "CheckBox", 50003: "RadioButton", 50004: "TextField",
     50005: "Link", 50006: "Image", 50007: "ListItem", 50008: "List", 50009: "SplitButton", 50010: "Menu",
@@ -1747,10 +1851,15 @@ CTRL_TYPE_NAMES = {
     50029: "Outline", 50030: "Document", 50031: "StatusBar", 50032: "Window", 50033: "Pane", 50034: "Header",
     50035: "HeaderItem", 50036: "Table", 50037: "Separator", 50038: "SemanticZoom", 50039: "AppBar",
 }
-PROP_VALUE_VALUE = 30045
-PROP_IS_ENABLED = 30010
-PROP_HAS_FOCUS = 30008
 PROP_BOUNDING = 30001
+PROP_CONTROL_TYPE = 30003
+PROP_NAME = 30005
+PROP_HAS_FOCUS = 30008
+PROP_FOCUSABLE = 30009
+PROP_IS_ENABLED = 30010
+PROP_INVOKE_AVAILABLE = 30031
+PROP_VALUE_AVAILABLE = 30043
+PROP_VALUE_VALUE = 30045
 PATTERN_INVOKE = 10000
 PATTERN_VALUE = 10002
 
@@ -1774,26 +1883,39 @@ def _safe(fn, default=None):
         return default
 
 
-def _pattern_of(el, pid):
-    try:
-        pat = _safe(lambda: el.GetCurrentPatternAs(pid, ctypes.c_void_p))
-        return pat
-    except Exception:
-        return None
+def _uia_request(uia):
+    # Fetch only the visited element, never an unbounded subtree. Full references
+    # let axact use current patterns later, even though the display text is cached.
+    req = uia.CreateCacheRequest()
+    req.TreeScope = 1  # TreeScope_Element
+    req.AutomationElementMode = 1  # AutomationElementMode_Full
+    for prop in (PROP_CONTROL_TYPE, PROP_NAME, PROP_IS_ENABLED, PROP_HAS_FOCUS, PROP_FOCUSABLE,
+                 PROP_INVOKE_AVAILABLE, PROP_VALUE_AVAILABLE, PROP_VALUE_VALUE, PROP_BOUNDING):
+        req.AddProperty(prop)
+    return req
+
+
+def _uia_visit(owner, method, target, request):
+    if request is not None:
+        try:
+            return getattr(owner, method + "BuildCache")(target, request), True
+        except Exception:
+            pass  # A provider may support regular navigation only.
+    return _safe(lambda: getattr(owner, method)(target)), False
 
 
 def do_axtree(_obj):
     global _ax_store
-    old = _ax_store
-    _ax_store = {}
+    if not _ax_busy.acquire(blocking=False):
+        return {"ok": False, "error": "uia_busy", "lines": []}
     try:
+        _ax_store = {}
         return _do_axtree_inner()
     finally:
-        old.clear()
+        _ax_busy.release()
 
 
 def _do_axtree_inner():
-    global _ax_last_tree
     lines = []
     front, fhwnd = front_info()
     app = front.get("name", "")
@@ -1804,54 +1926,54 @@ def _do_axtree_inner():
     sw, sh = primary_size()
     try:
         uia = _uia()
-        root = _safe(lambda: uia.ElementFromHandle(fhwnd))
-        if root is None:
+        request = _safe(lambda: _uia_request(uia))
+        root, root_cached = _uia_visit(uia, "ElementFromHandle", fhwnd, request)
+        if not root:
             return {"ok": True, "app": app, "pid": pid_num, "title": title, "lines": ["（未取到焦点窗口）"]}
         walker = _safe(lambda: uia.ControlViewWalker)
-        t_start = time.time()
+        deadline = time.monotonic() + 1.1
         max_nodes = 75
         count = [0]
 
-        def walk(el, depth):
-            if el is None or count[0] >= max_nodes or depth > 9:
-                return
-            if time.time() - t_start > 1.1:
+        def walk(el, depth, cached):
+            if not el or count[0] >= max_nodes or depth > 9 or time.monotonic() >= deadline:
                 return
             try:
-                ct = int(_safe(lambda: el.CurrentControlType, 0) or 0)
+                prefix = "Cached" if cached else "Current"
+                get_prop = el.GetCachedPropertyValue if cached else el.GetCurrentPropertyValue
+
+                def attr(name):
+                    return _safe(lambda: getattr(el, prefix + name))
+
+                ct = int(attr("ControlType") or 0)
                 if ct == 0:
                     return
                 count[0] += 1
                 ref = "e%d" % count[0]
-                _ax_store[ref] = el
+                _ax_store[ref] = (fhwnd, pid_num, el)
                 role = CTRL_TYPE_NAMES.get(ct, "Custom")
-                name = _safe(lambda: el.CurrentName, "") or ""
+                name = attr("Name") or ""
                 if not isinstance(name, str):
                     name = str(name)
-                val = _safe(lambda: el.GetCurrentPropertyValue(PROP_VALUE_VALUE), "")
+                val = _safe(lambda: get_prop(PROP_VALUE_VALUE), "")
                 if not isinstance(val, str):
                     val = ""
                 if len(val) > 28:
                     val = val[:28] + "…"
                 flags = ""
-                en = _safe(lambda: bool(el.CurrentIsEnabled))
-                if en is False:
+                en = attr("IsEnabled")
+                if en is not None and not en:
                     flags += " disabled"
-                foc = _safe(lambda: bool(el.CurrentHasKeyboardFocus))
-                if foc:
+                if attr("HasKeyboardFocus"):
                     flags += " focused"
                 acts = []
-                # presence flags (cheap property reads; no pattern objects retained)
-                inv_ok = _safe(lambda: bool(el.GetCurrentPropertyValue(30028)), False)  # IsInvokePatternAvailable
-                val_ok = _safe(lambda: bool(el.GetCurrentPropertyValue(30044)), False)  # IsValuePatternAvailable
-                foc_ok = _safe(lambda: bool(el.CurrentIsKeyboardFocusable), False)
-                if inv_ok:
+                if _safe(lambda: get_prop(PROP_INVOKE_AVAILABLE)):
                     acts.append("press")
-                if val_ok:
+                if _safe(lambda: get_prop(PROP_VALUE_AVAILABLE)):
                     acts.append("set")
-                if foc_ok:
+                if attr("IsKeyboardFocusable"):
                     acts.append("focus")
-                fr = _safe(lambda: el.CurrentBoundingRectangle)
+                fr = attr("BoundingRectangle")
                 frame = ""
                 if fr is not None:
                     try:
@@ -1872,61 +1994,75 @@ def _do_axtree_inner():
                 if acts:
                     s += " [%s]" % ",".join(acts[:3])
                 lines.append(s)
-                if depth < 9 and count[0] < max_nodes:
-                    child = _safe(lambda: walker.GetFirstChildElement(el))
-                    while child and count[0] < max_nodes and (time.time() - t_start) < 1.1:
-                        walk(child, depth + 1)
-                        child = _safe(lambda: walker.GetNextSiblingElement(child))
+                if depth < 9 and count[0] < max_nodes and time.monotonic() < deadline:
+                    child, child_cached = _uia_visit(walker, "GetFirstChildElement", el, request)
+                    while child and count[0] < max_nodes and time.monotonic() < deadline:
+                        walk(child, depth + 1, child_cached)
+                        if count[0] >= max_nodes or time.monotonic() >= deadline:
+                            break
+                        child, child_cached = _uia_visit(walker, "GetNextSiblingElement", child, request)
             except Exception:
                 return
 
-        walk(root, 0)
+        walk(root, 0, root_cached)
         if not lines:
             lines = ["（未取到焦点窗口）"]
-        _ax_last_tree = list(lines)
         return {"ok": True, "app": app, "pid": pid_num, "title": title, "lines": lines[:75]}
     except Exception as e:
         return {"ok": False, "error": "no_accessibility: %s" % e, "lines": []}
 
 
 def do_axact(obj):
+    if not _ax_busy.acquire(blocking=False):
+        return {"ok": False, "error": "uia_busy"}
+    try:
+        return _do_axact_inner(obj)
+    finally:
+        _ax_busy.release()
+
+
+def _do_axact_inner(obj):
     ref = str(obj.get("ref") or "").lower()
     act = str(obj.get("act") or "press").lower()
-    el = _ax_store.get(ref)
-    if el is None:
+    entry = _ax_store.get(ref)
+    if entry is None:
+        return {"ok": False, "error": "stale_ref"}
+    hwnd, pid, el = entry
+    front, current = front_info()
+    if current != hwnd or front.get("pid", -1) != pid:
         return {"ok": False, "error": "stale_ref"}
     try:
         if act == "set":
             text = str(obj.get("text") or "")
-            try:
-                import comtypes.gen.UIAutomationClient as U
-                pat = el.GetCurrentPatternAs(PATTERN_VALUE, U.IUIAutomationValuePattern)
+            import comtypes.gen.UIAutomationClient as U
+            # comtypes GetCurrentPatternAs expects a GUID pointer, not a Python
+            # interface class. QueryInterface returns the typed live pattern.
+            pat = _safe(lambda: el.GetCurrentPattern(PATTERN_VALUE).QueryInterface(U.IUIAutomationValuePattern))
+            if pat:
                 pat.SetValue(text)
-            except Exception:
-                # fallback: focus + select-all + paste
-                _safe(lambda: el.SetFocus())
-                _tap_key(ord("A"), [0x11])
+            else:
+                el.SetFocus()
+                if not el.CurrentHasKeyboardFocus:
+                    return {"ok": False, "error": "focus_failed"}
+                if not _tap_key(ord("A"), [0x11]):
+                    return {"ok": False, "error": "select_failed"}
                 time.sleep(0.05)
-                _paste_text(text, restore=True)
+                if not el.CurrentHasKeyboardFocus or not _paste_text(text, restore=True):
+                    return {"ok": False, "error": "paste_failed"}
             return {"ok": True, "code": 0}
         if act == "focus":
             el.SetFocus()
             return {"ok": True, "code": 0}
-        # press: prefer InvokePattern, then LegacyIAccessible default action, then click center
-        done = False
-        try:
-            import comtypes.gen.UIAutomationClient as U
-            pat = el.GetCurrentPatternAs(PATTERN_INVOKE, U.IUIAutomationInvokePattern)
-            pat.Invoke()
-            done = True
-        except Exception:
-            done = False
-        if not done:
-            fr = _safe(lambda: el.CurrentBoundingRectangle)
-            if fr is not None and (fr.right - fr.left) > 0:
-                _mouse_click((fr.left + fr.right) / 2.0, (fr.top + fr.bottom) / 2.0, 1, 1)
-                done = True
-        return {"ok": bool(done), "code": 0}
+        import comtypes.gen.UIAutomationClient as U
+        pat = _safe(lambda: el.GetCurrentPattern(PATTERN_INVOKE).QueryInterface(U.IUIAutomationInvokePattern))
+        if pat:
+            pat.Invoke()  # Never follow a failed invocation with a possible second click.
+        else:
+            fr = el.CurrentBoundingRectangle
+            if not el.CurrentIsEnabled or el.CurrentIsOffscreen or fr.right <= fr.left or fr.bottom <= fr.top:
+                return {"ok": False, "error": "not_clickable"}
+            _mouse_click((fr.left + fr.right) / 2.0, (fr.top + fr.bottom) / 2.0, 1, 1)
+        return {"ok": True, "code": 0}
     except Exception as e:
         return {"ok": False, "error": "axact_failed: %s" % e}
 
@@ -2097,7 +2233,7 @@ def do_open_app(obj):
         qs = _query_variants(name)
         target = ""
         disp = ""
-        best_app, _best_score = _resolve_installed(name)
+        best_app, _best_score = _resolve_installed(name, qs)
         if best_app is not None:
             target = best_app.get("target") or best_app.get("path") or ""
             disp = best_app["name"]
@@ -2375,7 +2511,8 @@ def do_spotlight(obj):
     with _action_lock:
         # Win+S opens Windows Search; wait for the search UI to actually take the foreground
         # before typing — otherwise the text would be pasted into whatever app was focused before.
-        _tap_key(ord("S"), [0x5B])
+        if not _tap_key(ord("S"), [0x5B]):
+            return {"ok": False, "error": "spotlight_not_focused", "query": query}
         deadline = time.time() + 2.5
         focused = False
         while time.time() < deadline:
@@ -2388,7 +2525,8 @@ def do_spotlight(obj):
                     "elapsed_ms": int(round((time.time() - t0) * 1000))}
         if query:
             time.sleep(0.08)
-            _send_unicode_text(query)
+            if not _search_ui_focused() or not _send_unicode_text(query):
+                return {"ok": False, "error": "spotlight_input_failed", "query": query}
             time.sleep(0.15)
             if not _search_ui_focused():
                 return {"ok": False, "error": "spotlight_input_failed", "query": query,
@@ -2424,7 +2562,8 @@ def do_control_center(obj):
             return {"ok": True, "opened": was_open, "already_open": action == "open",
                     "already_closed": action == "close", "elapsed_ms": int(round((time.time() - t0) * 1000))}
         # Win+A toggles Action Center (Win10) / Quick Settings (Win11)
-        _tap_key(ord("A"), [0x5B])
+        if not _tap_key(ord("A"), [0x5B]):
+            return {"ok": False, "error": "input_failed"}
         deadline = time.time() + 1.2
         now_open = was_open
         while time.time() < deadline:
@@ -2441,10 +2580,10 @@ def do_type(obj, base):
     if not text:
         return {"ok": False, "error": "empty"}
     with _action_lock:
-        ok = _paste_text(text, restore=True)
-    if not ok:
+        method = _paste_text(text, restore=True)
+    if not method:
         return {"ok": False, "error": "clipboard_failed"}
-    return {"ok": True, "chars": len(text), "method": "paste", "trusted": True}
+    return {"ok": True, "chars": len(text), "method": method, "trusted": True}
 
 
 def do_key(obj):
@@ -2453,7 +2592,8 @@ def do_key(obj):
     if vk is None:
         return {"ok": False, "error": "unknown_key", "key": spec}
     with _action_lock:
-        _tap_key(vk, mods)
+        if not _tap_key(vk, mods):
+            return {"ok": False, "error": "input_failed", "key": spec}
     return {"ok": True, "key": spec, "trusted": True}
 
 
@@ -2484,10 +2624,29 @@ def do_scroll(obj):
 # ---------------------------------------------------------------------------
 # Dispatch
 # ---------------------------------------------------------------------------
-def _needs_wait(cmd, obj):
-    if cmd in ("click", "drag", "scroll", "key", "type", "axact"):
-        return obj.get("wait") is not None
-    return False
+_FRAME_COMMANDS = frozenset({
+    "click", "drag", "scroll", "key", "type", "axact", "open_app", "open_finder",
+    "dock", "win", "spotlight", "control_center", "activate", "status",
+})
+
+
+_recent_input = None
+
+
+def _wait_ui_base(obj, fallback):
+    """Only reuse the immediately preceding input's baseline, once, in the same burst."""
+    global _recent_input
+    after = obj.get("after_id")
+    if not isinstance(after, int) or obj.get("id") != after + 1:
+        return fallback
+    with _seq_changed:
+        recent = _recent_input
+        if recent is None or after != recent[0]:
+            return fallback
+        _recent_input = None
+        if time.monotonic() - recent[1] <= 0.5:
+            return recent[2]
+    return fallback
 
 
 def handle_line(line):
@@ -2506,13 +2665,16 @@ def handle_line(line):
         os._exit(0)
 
     def run():
+        global _recent_input
+        uninit = False
         try:
-            # 每个命令都在新线程里执行：COM/UIA（axtree/axact）与 WScript.Shell（开始菜单 .lnk 解析）
-            # 都要求当前线程先初始化 COM，否则报错「尚未调用 CoInitialize」(0x800401F0)。
-            try:
-                ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
-            except Exception:
-                pass
+            # UIA references survive across commands in the process MTA. Start Menu
+            # shortcut discovery uses a thread-local STA. GDI/input need neither.
+            if cmd in ("axtree", "axact", "sysinfo", "open_app"):
+                flags = 0 if cmd in ("axtree", "axact") else 2
+                uninit = ole32.CoInitializeEx(None, flags) >= 0
+            if cmd in _FRAME_COMMANDS:
+                _watch_frames()
             base = _snapshot_seqs()
             if cmd == "info":
                 res = do_info(obj)
@@ -2524,7 +2686,7 @@ def handle_line(line):
                     log_err("[cap] done id=%s ok=%s bytes=%s err=%s" % (rid, res.get("ok"), res.get("desktop_bytes"), res.get("error")))
                 # 抓屏失败/串行忙时，用最近一张成功截图兜底（stale=true），避免整轮 Agent 因一次
                 # 抓屏异常直接报错退出；上一张图最多只有几秒旧，模型能看到大致画面继续操作。
-                if not res.get("ok"):
+                if not res.get("ok") and not obj.get("force"):
                     fb = _capture_done_fallback()
                     if fb is not None:
                         fb["fallback_error"] = res.get("error") or "capture_failed"
@@ -2537,7 +2699,7 @@ def handle_line(line):
             elif cmd == "status":
                 res = {"ok": True, "frame_seq": frame_seq, "ax_seq": ax_seq, "ws_seq": ws_seq, "frame_ready": frame_ready}
             elif cmd == "wait_ui":
-                res = wait_for_change(obj.get("wait"), base)
+                res = wait_for_change(obj.get("wait"), _wait_ui_base(obj, base))
             elif cmd == "axtree":
                 res = do_axtree(obj)
             elif cmd == "axact":
@@ -2585,19 +2747,32 @@ def handle_line(line):
                 res = {"ok": True, "active": bool(act)}
             else:
                 res = {"ok": False, "error": "unknown_cmd"}
+            if (cmd in ("click", "drag", "scroll", "key", "type", "axact")
+                    and res.get("ok") and obj.get("wait") is None and isinstance(rid, int)):
+                # The follow-up wait still requires a full stable_ms of quiet time.
+                with _seq_changed:
+                    _recent_input = (rid, time.monotonic(), base)
             emit_response(rid, res)
         except Exception as e:
             try:
                 emit_response(rid, {"ok": False, "error": "helper_error: %s" % e})
             except Exception:
                 pass
+        finally:
+            if uninit:
+                ole32.CoUninitialize()
 
-    if cmd == "quit":
-        return
     threading.Thread(target=run, daemon=True).start()
 
 
 def main():
+    # Import once on the long-lived main thread. comtypes initializes COM on
+    # its importing thread, keeping the MTA alive between axtree and axact.
+    sys.coinit_flags = 0
+    try:
+        import comtypes  # noqa: F401
+    except Exception as e:
+        log_err("COM initialization unavailable: %s" % e)  # still allow capture and input
     try:
         _prerender_fonts()
     except Exception:
