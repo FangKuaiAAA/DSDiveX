@@ -539,6 +539,7 @@ def main():
     ap.add_argument("--device", default="")
     ap.add_argument("--wav", default="", help="offline test: feed a 16k mono wav through the VAD state machine")
     ap.add_argument("--mute-ms", type=int, default=0, help="ignore microphone for N ms after model load (startup sound)")
+    ap.add_argument("--preview", action="store_true", help="provisional local transcript during long speech")
     ap.add_argument("--cloud", action="store_true", help="cloud ASR mode: do not load local ASR; emit segment WAVs instead")
     ap.add_argument("--engine", choices=["sensevoice", "qwen3mlx", "qwen3vulkan"], default="sensevoice",
                     help="local ASR engine (qwen3vulkan = Qwen3-ASR GGUF via llama-server, Windows)")
@@ -679,12 +680,19 @@ def main():
         except queue.Full:
             pass
 
+    # One decoder, no parallel GPU requests. An optional partial is only queued
+    # while idle, and is skipped if the full segment is already available.
+    decoding = threading.Event()
+
     def asr_loop():
         while True:
             item = asr_q.get()
             if item is None:
                 return
-            samples, dur_ms = item
+            samples, dur_ms, turn_id, preview = item
+            if preview and not asr_q.empty():
+                continue
+            decoding.set()
             t_asr = time.time()
             try:
                 if engine == "qwen3mlx":
@@ -728,13 +736,18 @@ def main():
                     text = re.sub(r"<\|[^|]*\|>", "", text).strip()
                     extra = {}
                 asr_ms = round((time.time() - t_asr) * 1000)
-                if text:
-                    emit({"event": "final", "text": text, "dur_ms": dur_ms, "asr_ms": asr_ms, "engine": engine, **extra})
+                if preview:
+                    if text and asr_q.empty():
+                        emit({"turn_id": turn_id, "event": "partial", "text": text, "asr_ms": asr_ms})
+                elif text:
+                    emit({"turn_id": turn_id, "event": "final", "text": text, "dur_ms": dur_ms, "asr_ms": asr_ms, "engine": engine, **extra})
                 else:
-                    emit({"event": "empty", "dur_ms": dur_ms})
+                    emit({"turn_id": turn_id, "event": "empty", "dur_ms": dur_ms})
             except Exception as e:  # noqa
-                if not closing.is_set():
-                    emit({"event": "error", "error": "asr: " + str(e)})
+                if not preview and not closing.is_set():
+                    emit({"turn_id": turn_id, "event": "error", "error": "asr: " + str(e)})
+            finally:
+                decoding.clear()
 
     closing = threading.Event()
     th = threading.Thread(target=asr_loop, daemon=True)
@@ -752,6 +765,8 @@ def main():
             w.writeframes(pcm16.tobytes())
         return base64.b64encode(bio.getvalue()).decode("ascii")
 
+    # A transcript can arrive after another utterance has started or the user has stopped.
+    turn_id = 0
     # VAD state machine
     CHUNK = 512               # 32 ms @ 16k
     SILENCE_END_MS = 300      # endpoint after 300 ms below KEEP_PROB (leave room for soft final syllables)
@@ -860,7 +875,9 @@ def main():
                     speech_ms = TRIGGER_CHUNKS * 32
                     silence_ms = 0
                     last_voiced_ms = len(seg) * 32
-                    emit({"event": "voice_start", "pre_ms": (len(preroll) - 1) * 32})
+                    next_preview_ms = 1024
+                    turn_id += 1
+                    emit({"event": "voice_start", "turn_id": turn_id, "pre_ms": (len(preroll) - 1) * 32})
             elif state == "recording":
                 # the triggering chunk is already the last element of seg (from preroll)
                 if chunk is not seg[-1]:
@@ -872,6 +889,11 @@ def main():
                     last_voiced_ms = total_ms
                 else:
                     silence_ms += 32
+                if (args.preview and not cloud_mode and speech_ms >= next_preview_ms
+                        and silence_ms == 0 and total_ms < MAX_SEG_MS - 512
+                        and not decoding.is_set() and asr_q.empty()):
+                    asr_q.put_nowait((np.concatenate(seg), total_ms, turn_id, True))
+                    next_preview_ms = speech_ms + 1536
                 if total_ms >= MAX_SEG_MS or (silence_ms >= SILENCE_END_MS and speech_ms >= MIN_SPEECH_MS):
                     samples = np.concatenate(seg) if seg else np.zeros(0, dtype=np.float32)
                     # Trim only excess trailing silence. Anchor on the last voiced frame position
@@ -880,25 +902,25 @@ def main():
                     keep_ms = min(total_ms, last_voiced_ms + TRAILING_PAD_MS)
                     samples = samples[: int(keep_ms * 16)]
                     dur_ms = round(len(samples) / 16.0)
-                    emit({"event": "voice_end", "dur_ms": dur_ms})
+                    emit({"turn_id": turn_id, "event": "voice_end", "dur_ms": dur_ms})
                     if speech_ms >= MIN_SPEECH_MS:
                         if cloud_mode:
-                            emit({"event": "segment", "wav_b64": samples_to_wav_b64(samples), "dur_ms": dur_ms})
+                            emit({"turn_id": turn_id, "event": "segment", "wav_b64": samples_to_wav_b64(samples), "dur_ms": dur_ms})
                         elif wav_mode:
                             # Offline processing can wait for a slow decoder without losing audio.
                             while not stopped and os.getppid() == parent_pid:
                                 try:
-                                    asr_q.put((samples, dur_ms), timeout=0.5)
+                                    asr_q.put((samples, dur_ms, turn_id, False), timeout=0.5)
                                     break
                                 except queue.Full:
                                     continue
                         elif asr_q.qsize() >= 2:
                             # 识别跟不上说话速度：丢掉这一句，避免音频在队列里无限堆积
-                            emit({"event": "dropped", "dur_ms": dur_ms, "queued": asr_q.qsize()})
+                            emit({"turn_id": turn_id, "event": "dropped", "dur_ms": dur_ms, "queued": asr_q.qsize()})
                         else:
-                            asr_q.put((samples, dur_ms))
+                            asr_q.put((samples, dur_ms, turn_id, False))
                     else:
-                        emit({"event": "too_short", "dur_ms": dur_ms})
+                        emit({"turn_id": turn_id, "event": "too_short", "dur_ms": dur_ms})
                     state = "idle"
                     trigger = 0
                     silence_ms = 0
@@ -907,6 +929,7 @@ def main():
                     seg = []
                     preroll.clear()
                 elif silence_ms >= 700 and speech_ms < MIN_SPEECH_MS:
+                    emit({"event": "too_short", "turn_id": turn_id, "dur_ms": speech_ms})
                     state = "idle"
                     trigger = 0
                     silence_ms = 0

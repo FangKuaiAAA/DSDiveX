@@ -87,6 +87,12 @@ class VoiceTests(unittest.TestCase):
         frames = np.concatenate([x for _, x in seen])
         np.testing.assert_array_equal(frames[1:, :64], frames[:-1, -64:])
 
+    def test_noise_releases_the_speech_gate(self):
+        noise = np.r_[np.full(1200, 9000), np.zeros(16000)]
+        events, _ = self.run_worker(wav_bytes(noise))
+        self.assertEqual([(e["event"], e["turn_id"]) for e in events if "turn_id" in e],
+                         [("voice_start", 1), ("too_short", 1)])
+
     def test_slow_offline_asr_keeps_all_segments(self):
         phrase = np.r_[np.full(8000, 9000), np.zeros(12000)]
         events, _ = self.run_worker(wav_bytes(np.tile(phrase, 12)), cloud=False)
@@ -94,4 +100,6 @@ class VoiceTests(unittest.TestCase):
         self.assertNotIn("error", names)
         self.assertNotIn("dropped", names)
         self.assertEqual(names.count("final"), 12)
+        for name in ("voice_start", "voice_end", "final"):
+            self.assertEqual([ev["turn_id"] for ev in events if ev["event"] == name], list(range(1, 13)))
         self.assertEqual(names[-1], "done")

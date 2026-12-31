@@ -433,7 +433,7 @@ def front_info():
                     bundle, name = cb2, cn
         except Exception:
             pass
-    return {"pid": int(pid.value), "name": name, "bundle": bundle}, hwnd
+    return {"pid": int(pid.value), "name": name, "bundle": bundle, "wid": int(hwnd)}, hwnd
 
 
 # ---------------------------------------------------------------------------
@@ -1544,7 +1544,8 @@ def quick_app_state():
     onscreen = [w for w in wins if not w["minimized"]]
     windows = []
     for w in onscreen[:40]:
-        windows.append({"id": w["id"], "app": w["app"], "title": (w["title"] or "")[:60], "pid": w["pid"]})
+        windows.append({"id": w["id"], "app": w["app"], "title": (w["title"] or "")[:60],
+                        "pid": w["pid"], "bundle": w.get("bundle", "")})
     running = _running_from_windows(wins, front["pid"], limit=60, front_bundle=front.get("bundle", ""))
     return {"front": front, "running": running, "windows": windows, "ts_ms": now_ms()}
 
@@ -1554,16 +1555,69 @@ _cap_last_result = None  # (monotonic completion time, successful response)
 _CAPTURE_FALLBACK_SECONDS = 5.0
 
 
+_guard_frame = None
+
+
+def _validate_target(guard):
+    """Recheck foreground at dispatch, not just when the model request started."""
+    expected = guard.get("wid")
+    if not expected or expected != int(user32.GetForegroundWindow() or 0):
+        return "foreground_changed"
+    token = guard.get("frame")
+    if token is not None:
+        saved = _guard_frame
+        if not saved or token != saved[0]:
+            return "frame_expired"
+        # A substantial change during inference (e.g. a navigation or a dialog)
+        # should force another observation. Ignore a caret or a few animated pixels.
+        before = saved[1]
+        after = _grab_thumb()
+        if _scene_changed(before, after):
+            return "scene_changed"
+        if expected != int(user32.GetForegroundWindow() or 0):
+            return "foreground_changed"
+    return None
+
+
+def _scene_changed(before, after):
+    if before == after:
+        return False
+    if len(before) != len(after):
+        return True
+    changed = 0
+    for i in range(0, len(before), 4):
+        if any(abs(before[i + c] - after[i + c]) >= 36 for c in range(3)):
+            changed += 1
+            if changed > len(before) // 80:  # >5% of 96×54 BGRX pixels
+                return True
+    return False
+
+
 def _do_capture_serialized(obj):
     """Only coalesce overlapping requests. A later action can change the screen in <900 ms."""
-    global _cap_last_result
+    global _cap_last_result, _guard_frame
     previous = _cap_last_result
     if not _cap_serial_lock.acquire(timeout=1.2):
         return {"ok": False, "error": "capture_busy"}
     try:
         if not obj.get("force") and _cap_last_result is not previous:
             return dict(_cap_last_result[1], share=True)
+        if obj.get("guard"):
+            _watch_frames(1.5)
+            wid = int(user32.GetForegroundWindow() or 0)
+            thumb = _grab_thumb()
         res = do_capture(obj)
+        if res.get("ok") and obj.get("guard"):
+            front = res["app_snapshot"]["front"]
+            if not wid or wid != front.get("wid"):
+                return {"ok": False, "error": "foreground_changed"}
+            # Use a string to avoid truncating the monotonic clock in JavaScript.
+            front["frame"] = str(time.monotonic_ns())
+            # GDI samples exclude our rendered pointer/rulers. A cursor move alone
+            # must not re-enable a pending submit on an otherwise unchanged page.
+            previous = _guard_frame
+            front["scene"] = previous[2] if previous and previous[1] == thumb else front["frame"]
+            _guard_frame = (front["frame"], thumb, front["scene"])
         if res.get("ok"):
             # do_capture already sampled the foreground and window list beside the grab.
             _cap_last_result = (time.monotonic(), res)
@@ -2007,7 +2061,7 @@ def _do_axtree_inner():
         walk(root, 0, root_cached)
         if not lines:
             lines = ["（未取到焦点窗口）"]
-        return {"ok": True, "app": app, "pid": pid_num, "title": title, "lines": lines[:75]}
+        return {"ok": True, "app": app, "pid": pid_num, "wid": int(fhwnd), "title": title, "lines": lines[:75]}
     except Exception as e:
         return {"ok": False, "error": "no_accessibility: %s" % e, "lines": []}
 
@@ -2438,16 +2492,21 @@ def do_win(obj):
     if not t:
         return {"ok": False, "error": "window_not_found", "hint": "先 win list 查看窗口 id"}
     wid = t["id"]
+    if obj.get("expected_pid") and t["pid"] != obj["expected_pid"]:
+        return {"ok": False, "error": "window_replaced"}
     try:
         if action in ("focus", "activate"):
             if user32.IsIconic(wid):
                 user32.ShowWindow(wid, 9)
             active = force_foreground(wid, t["pid"])
             return {"ok": True, "wid": wid, "active": bool(active)}
+        if action == "fill" and obj.get("expected_pid"):
+            user32.ShowWindow(wid, 3)  # SW_MAXIMIZE, verified for the local path
+            return {"ok": True, "wid": wid, "verified": bool(user32.IsZoomed(wid))}
         if action == "minimize":
             user32.ShowWindow(wid, 6)  # SW_MINIMIZE
             time.sleep(0.1)
-            return {"ok": True, "wid": wid}
+            return {"ok": True, "wid": wid, "verified": bool(user32.IsIconic(wid))}
         if action == "close":
             ok = bool(user32.PostMessageW(wid, 0x0010, 0, 0))  # WM_CLOSE
             if not ok:
@@ -2675,6 +2734,11 @@ def handle_line(line):
                 uninit = ole32.CoInitializeEx(None, flags) >= 0
             if cmd in _FRAME_COMMANDS:
                 _watch_frames()
+            if obj.get("target") is not None:
+                issue = _validate_target(obj["target"])
+                if issue:
+                    emit_response(rid, {"ok": False, "error": issue, "guard_error": True})
+                    return
             base = _snapshot_seqs()
             if cmd == "info":
                 res = do_info(obj)

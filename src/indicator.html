@@ -129,6 +129,19 @@
     .module, #bubble, #bubble.model { background: #14161d; }
     .sglow { display: none; }
   }
+  #controls {
+    display: flex; gap: 5px; padding: 4px; border-radius: 18px;
+    pointer-events: auto; color: var(--text);
+  }
+  #controls[hidden] { display: none; }
+  #controls button {
+    border: 0; border-radius: 14px; padding: 5px 14px; font: inherit;
+    font-size: 12px; color: inherit; background: rgba(255,255,255,.11); cursor: pointer;
+  }
+  #controls button:hover { background: rgba(255,255,255,.23); }
+  #controls #stop { color: #ffd7d5; background: rgba(246,75,73,.24); }
+  #controls #stop:hover { background: rgba(246,75,73,.45); }
+  .dot.paused { background: var(--orange); }
 </style>
 </head>
 <body>
@@ -147,12 +160,21 @@
     <span id="state">正在监听</span>
     <span id="step" hidden>0/50</span>
   </div>
+  <div id="controls" class="module" hidden>
+    <button type="button" id="pause">暂停</button>
+    <button type="button" id="stop">停止</button>
+  </div>
   <div id="bubble"><div id="bubbleText"></div></div>
 </div>
 <script>
   const $ = (id) => document.getElementById(id);
   const card = $('card');
-  const ACTIVE = ['resetting', 'planning', 'running'];
+  const ACTIVE = ['resetting', 'planning', 'running', 'listening', 'paused'];
+  const controls = $('controls');
+  controls.addEventListener('mouseenter', () => window.dsapi.hoverControls(true));
+  controls.addEventListener('mouseleave', () => window.dsapi.hoverControls(false));
+  $('pause').onclick = () => lastStatus?.state === 'paused' ? window.dsapi.resumeRun() : window.dsapi.pauseRun();
+  $('stop').onclick = () => window.dsapi.stopRun();
   const BAR_COUNT = 5;
   let lastSizeH = 0;
   let resizeQueued = false;
@@ -194,7 +216,8 @@
     $('dot').className = 'dot ' + (st === 'done' ? 'idle' : st);
 
     let label;
-    if (inputting) label = '正在聆听…';
+    if (st === 'paused') label = '已暂停';
+    else if (inputting || st === 'listening' && !transcribing) label = '正在聆听…';
     else if (transcribing) label = '转写中…';
     else if (st === 'planning') label = '规划中';
     else if (st === 'resetting') label = '重置中';
@@ -205,7 +228,11 @@
     else if (vs === 'listening' || vs === 'speaking' || vs === 'transcribing') label = '正在监听';
     else label = '待机';
     $('state').textContent = label;
-    $('bar').classList.toggle('active', ACTIVE.includes(st));
+    const active = ACTIVE.includes(st);
+    $('bar').classList.toggle('active', active && st !== 'paused');
+    if (!active && !controls.hidden) window.dsapi.hoverControls(false);
+    controls.hidden = !active;
+    $('pause').textContent = st === 'paused' ? '继续' : '暂停';
 
     const step = Number((lastStatus && lastStatus.step) || 0);
     const max = Number((lastStatus && lastStatus.maxSteps) || 0);
@@ -231,6 +258,8 @@
     if (finalNow) {
       // 模型返回：文字替换掉用户输入（绿色）
       bubble = { mode: 'model', text: String(s.finalMessage) };
+    } else if (st === 'paused') {
+      bubble = { mode: 'model', text: s.message || '已暂停' };
     } else if (ACTIVE.includes(st) && lastUserText) {
       // 新任务开始：恢复显示用户的输入（蓝色）
       bubble = { mode: 'user', text: lastUserText };
@@ -243,6 +272,10 @@
     if (!v) return;
     voice.state = v.state || 'off';
     voice.loading = v.state === 'starting';
+    if (v.partial) bubble = { mode: 'preview', text: '预览 · ' + v.partial };
+    else if (bubble.mode === 'preview' && v.state !== 'speaking') {
+      bubble = { mode: 'user', text: lastUserText };
+    }
     if (v.lastText) {
       lastUserText = String(v.lastText).trim();
       if (lastUserText) bubble = { mode: 'user', text: lastUserText };
