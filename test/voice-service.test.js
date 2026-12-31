@@ -89,3 +89,43 @@ test('spawn failure reports an error and permits restart', t => {
   assert.equal(service.running, false);
   assert.notEqual(start(), child);
 });
+
+test('local partials only update the UI and overlapping turns keep the speech gate closed', t => {
+  const { service, start, finals } = setup(t);
+  const states = [], gate = [];
+  service.onState = value => states.push(value);
+  service.onSpeech = (active, failed) => gate.push([active, !!failed]);
+  const p = start();
+  p.send({ event: 'voice_start', turn_id: 1 });
+  p.send({ event: 'partial', turn_id: 1, text: '预览' });
+  assert.equal(states.at(-1).partial, '预览');
+  assert.deepEqual(finals, []);
+  p.send({ event: 'voice_start', turn_id: 2 });
+  p.send({ event: 'final', turn_id: 1, text: '第一句' });
+  assert.deepEqual(gate.at(-1), [true, false]);
+  p.send({ event: 'too_short', turn_id: 2 });
+  assert.deepEqual(gate.at(-1), [false, false]);
+  p.send({ event: 'voice_start', turn_id: 3 });
+  p.send({ event: 'dropped', turn_id: 3 });
+  assert.deepEqual(gate.at(-1), [false, true]);
+  assert.deepEqual(finals, ['第一句']);
+});
+
+test('stop or typing supersedes queued local and delayed cloud results', async t => {
+  const { service, start, finals } = setup(t);
+  const p = start();
+  let respond;
+  service._cloudAsr = () => new Promise(resolve => { respond = resolve; });
+  p.send({ event: 'voice_start', turn_id: 10 });
+  p.send({ event: 'segment', turn_id: 10, wav_b64: 'AAAA' });
+  await tick();
+  p.send({ event: 'voice_start', turn_id: 11 });
+  service.discardPending();
+  respond({ text: 'old cloud' });
+  p.send({ event: 'final', turn_id: 11, text: 'old local' });
+  await service._asrChain;
+  assert.deepEqual(finals, []);
+  p.send({ event: 'voice_start', turn_id: 12 });
+  p.send({ event: 'final', turn_id: 12, text: 'fresh' });
+  assert.deepEqual(finals, ['fresh']);
+});

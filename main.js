@@ -43,6 +43,10 @@ const DEFAULT_CFG = {
   planMaxTokens: 1600,
   planEnabled: false, // 首次规划调用（额外 1 次带图请求）默认关闭，直接进入执行循环
   temperature: 0,
+  localWindows: true,
+  pauseOnMove: true,
+  voicePreview: false,
+  adaptiveThinking: false,
   customParams: '', // 自定义调用参数（JSON 文本，合并进每次模型请求）
   mock: false,
   voiceEnabled: true,
@@ -210,7 +214,7 @@ function saveCfg(patch) {
     fs.mkdirSync(path.dirname(cfgPath()), { recursive: true });
     fs.writeFileSync(cfgPath(), JSON.stringify(cfg, null, 2));
   } catch (e) { console.error('save config failed', e); }
-  if (agent) agent.updateConfig(cfg);
+  if (agent?.updateConfig(cfg)) voice?.discardPending();
   broadcast('config', publicCfg());
   // ASR 引擎 / Key / URL 变化：服务运行中才自动重启语音进程使配置生效；无语音模式则关闭语音进程
   if (asrSnapshot() !== prevAsr && serviceOn) {
@@ -238,6 +242,7 @@ function asrSnapshot() {
   const apiKey = String(cfg.asrApiKey || '').trim() || String(cfg.apiKey || '').trim();
   return JSON.stringify({
     provider, baseUrl, apiKey,
+    preview: cfg.voicePreview === true,
     hotwordsEnabled: cfg.hotwordsEnabled !== false,
     hotwordsIncludeApps: cfg.hotwordsIncludeApps !== false,
     hotwordsExtra: String(cfg.hotwordsExtra || ''),
@@ -298,7 +303,7 @@ async function startVoice(muteMs) {
     console.log(`[voice] 热词 ${hw.terms.length}/${hw.limit}（App ${hw.counts.apps} / 内置 ${hw.counts.dev + hw.counts.sys} / 附加 ${hw.counts.extra}）${hw.truncated ? `，超出上限已截断 ${hw.truncated} 条` : ''}`);
   }
   if (voice.running) return;
-  try { voice.start({ muteMs: Math.max(0, Math.round(Number(muteMs) || 0)), asr }); }
+  try { voice.start({ muteMs: Math.max(0, Math.round(Number(muteMs) || 0)), asr, preview: cfg.voicePreview === true }); }
   catch (e) { console.error('voice start failed', e); }
 }
 
@@ -337,7 +342,7 @@ function createIndicatorWindow() {
     backgroundColor: '#00000000',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
-  indicatorWin.setIgnoreMouseEvents(true);
+  indicatorWin.setIgnoreMouseEvents(true, { forward: true });
   platform.applyOverlay(indicatorWin);
   indicatorWin.loadFile(path.join(__dirname, 'src', 'indicator.html'));
   indicatorWin.on('closed', () => { indicatorWin = null; });
@@ -462,13 +467,50 @@ function startOverlayKeeper() {
 function stopOverlayKeeper() {
   if (overlayKeeper) { clearInterval(overlayKeeper); overlayKeeper = null; }
 }
+// Track only displacement during an active task. No global input recording.
+// Skip both the native pointer gesture and the first sample after it completes.
+let cursorTimer = null;
+function trackCursor(state) {
+  if (!['running', 'planning'].includes(state) || cfg.pauseOnMove === false || !serviceOn) {
+    clearInterval(cursorTimer);
+    cursorTimer = null;
+    return;
+  }
+  if (cursorTimer) return;
+  let origin = null, epoch = -1;
+  const poll = () => {
+    if (!agent?.running || agent.stopFlag || !helper) return;
+    let pt;
+    try { pt = screen.getCursorScreenPoint(); } catch (_) { return; }
+    if (!origin || helper.movingPointer || epoch !== helper.pointerEpoch) {
+      origin = helper.movingPointer ? null : pt;
+      epoch = helper.pointerEpoch;
+      return;
+    }
+    if (Math.hypot(pt.x - origin.x, pt.y - origin.y) >= 16) {
+      agent.pause('鼠标已接管，请确认后继续');
+    }
+  };
+  cursorTimer = setInterval(poll, 50);
+  poll();
+}
+
+function stopTask() {
+  if (agent?.running) agent.stop();
+  voice?.discardPending();
+  trackCursor('stopped');
+}
+
 function initAgent() {
   if (agent) return agent;
   agent = new Agent({
     cfg, helper, logDir: path.join(app.getPath('userData'), 'runs'),
     excludePid: process.pid, excludeOwners: platform.selfWindowOwners(),
   });
-  agent.on('status', (s) => broadcast('status', s));
+  agent.on('status', (s) => {
+    trackCursor(s.state);
+    broadcast('status', s);
+  });
   agent.on('log', (l) => broadcast('log', l));
   agent.on('interjection', (i) => broadcast('interjection', i));
   agent.on('step', (d) => broadcast('step', d));
@@ -558,7 +600,7 @@ async function stopService() {
   try { if (voice) voice.stop(); } catch (_) {}
   lastVoiceState = { state: 'off', message: '服务已停止' };
   broadcast('voice', lastVoiceState);
-  try { if (agent) agent.stop(); } catch (_) {}
+  try { stopTask(); } catch (_) {}
   try { if (annotation) annotation.destroy(); } catch (_) {}
   try { if (glow) glow.stop(); } catch (_) {}
   if (indicatorWin && !indicatorWin.isDestroyed()) { try { indicatorWin.destroy(); } catch (_) {} indicatorWin = null; }
@@ -572,6 +614,11 @@ async function stopService() {
 function setupIpc() {
   ipcMain.handle('cfg:get', () => publicCfg());
   ipcMain.handle('cfg:save', (_e, patch) => saveCfg(patch));
+  ipcMain.on('indicator:controls', (ev, over) => {
+    if (!indicatorWin || indicatorWin.isDestroyed() || indicatorWin.webContents !== ev.sender) return;
+    if (over) indicatorWin.setIgnoreMouseEvents(false);
+    else indicatorWin.setIgnoreMouseEvents(true, { forward: true });
+  });
   // 顶部指示窗按内容自适应高度（宽度固定 270，顶部位置不变；最小高 180，最高 700）
   ipcMain.on('indicator:resize', (_e, h) => {
     if (!indicatorWin || indicatorWin.isDestroyed()) return;
@@ -617,6 +664,7 @@ function setupIpc() {
     const t = String(text == null ? '' : text).replace(/\s+/g, ' ').trim().slice(0, 500);
     if (!t) return { ok: false, error: 'empty' };
     if (!serviceOn || !agent) return { ok: false, error: 'not ready' };
+    voice?.discardPending();
     try { agent.log(`[键入] ${t}`, 'user'); } catch (_) {}
     broadcast('voice', Object.assign({}, lastVoiceState, { lastText: t }));
     try { return agent.submitUserInput(t, { source: 'text' }) || { ok: false }; }
@@ -633,7 +681,9 @@ function setupIpc() {
     agent.run();
     return { ok: true, started: true };
   });
-  ipcMain.handle('run:stop', () => { if (agent) agent.stop(); return { ok: true }; });
+  ipcMain.handle('run:pause', () => ({ ok: !!agent?.pause() }));
+  ipcMain.handle('run:resume', () => ({ ok: !!agent?.resume() }));
+  ipcMain.handle('run:stop', () => { stopTask(); return { ok: true }; });
   ipcMain.handle('perm:get', async () => {
     const screenStatus = platform.mediaStatus('screen');
     const micStatus = platform.mediaStatus('microphone');
@@ -667,10 +717,8 @@ app.whenReady().then(async () => {
   helper = new NativeHelper();
   helper.onEvent((ev) => {
     if (ev && ev.event === 'double_esc') {
-      if (agent && agent.running) {
-        agent.log('检测到双击 Esc，强制终止运行', 'warn');
-        agent.stop();
-      }
+      if (agent?.running) agent.log('检测到双击 Esc，强制终止运行', 'warn');
+      stopTask();
     } else if (ev && ev.event === 'esc_tap_unavailable') {
       console.error('[main] global Esc tap unavailable (Accessibility permission?)');
     }
@@ -680,6 +728,11 @@ app.whenReady().then(async () => {
   voice = new VoiceService({
     modelsDir: localModelsDir(),
     log: (m, level) => { try { if (agent) agent.log(m, level); else console.log(m); } catch (_) {} },
+    onSpeech: (active, failed) => {
+      if (!serviceOn || !agent || process.env.DSD_VOICE_DRYRUN) return;
+      if (failed) agent.pause('未能识别插话，请确认后继续');
+      agent.setSpeaking(active);
+    },
     onState: (s) => { if (!serviceOn && s.state !== 'off') return; lastVoiceState = s; broadcast('voice', s); },
     onLevel: (v) => { if (serviceOn) broadcast('voiceLevel', v); },
     onFinal: (text, meta) => {
@@ -688,7 +741,9 @@ app.whenReady().then(async () => {
       broadcast('voice', { state: 'listening', lastText: t });
       if (process.env.DSD_VOICE_DRYRUN) { console.log('[voice] dry-run 识别结果：' + t); return; }
       try { agent.log(`[语音] ${t}`, 'user'); } catch (_) {}
-      Promise.resolve(agent.submitUserInput(t, { source: 'voice', meta })).catch((e) => console.error('voice submit failed', e));
+      const result = agent.submitUserInput(t, { source: 'voice', meta });
+      if (result.command === 'stop') voice.discardPending();
+      else if (voice.pendingSpeech.size > 1) agent.setSpeaking(true);
     },
   });
 
@@ -735,7 +790,7 @@ app.on('activate', () => { ensureDock(); openSettingsWindow(); });
 app.on('before-quit', () => {
   stopOverlayKeeper();
   try { if (voice) voice.stop(); } catch (_) {}
-  try { if (agent) agent.stop(); } catch (_) {}
+  try { stopTask(); } catch (_) {}
   try { if (annotation) annotation.destroy(); } catch (_) {}
   try { if (glow) glow.destroy(true); } catch (_) {}
   try { if (helper) helper.stop(); } catch (_) {}

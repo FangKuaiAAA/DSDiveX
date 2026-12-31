@@ -29,6 +29,45 @@ def tearDownModule():
     _tmp.cleanup()
 
 
+class TargetGuardTests(unittest.TestCase):
+    def test_changed_foreground_or_obsolete_frame_rejects_input(self):
+        with patch.object(h.user32, "GetForegroundWindow", return_value=12), \
+             patch.object(h, "_guard_frame", ("new", b"")), patch.object(h, "_grab_thumb") as grab:
+            self.assertEqual(h._validate_target({"wid": 9}), "foreground_changed")
+            self.assertEqual(h._validate_target({"wid": 12, "frame": "old"}), "frame_expired")
+            self.assertIsNone(h._validate_target({"wid": 12}))
+            grab.assert_not_called()
+
+    def test_small_animation_is_tolerated_but_navigation_and_focus_changes_are_not(self):
+        before = bytes(96 * 54 * 4)
+        guard = {"wid": 12, "frame": "new"}
+        with patch.object(h.user32, "GetForegroundWindow", return_value=12) as fg, \
+             patch.object(h, "_guard_frame", ("new", before)), patch.object(h, "_grab_thumb") as grab:
+            grab.return_value = b"\xff" * 12 + before[12:]
+            self.assertIsNone(h._validate_target(guard))
+            grab.return_value = b"\xff" * len(before)
+            self.assertEqual(h._validate_target(guard), "scene_changed")
+            grab.return_value = before
+            fg.side_effect = [12, 16]
+            self.assertEqual(h._validate_target(guard), "foreground_changed")
+
+    def test_local_window_rechecks_pid_and_reports_actual_maximize_and_minimize_state(self):
+        with patch.object(h, "_collect_windows", return_value=[{"id": 12, "pid": 7}]), \
+             patch.object(h.user32, "ShowWindow") as show, \
+             patch.object(h.user32, "IsZoomed", return_value=0), \
+             patch.object(h.user32, "IsIconic", return_value=1), \
+             patch.object(h.time, "sleep"):
+            opts = {"wid": 12, "action": "fill", "expected_pid": 42}
+            self.assertEqual(h.do_win(opts)["error"], "window_replaced")
+            show.assert_not_called()
+            opts["expected_pid"] = 7
+            self.assertFalse(h.do_win(opts)["verified"])
+            show.assert_called_once_with(12, 3)
+            opts["action"] = "minimize"
+            self.assertTrue(h.do_win(opts)["verified"])
+            show.assert_called_with(12, 6)
+
+
 class CaptureTests(unittest.TestCase):
     def setUp(self):
         h._cap_last_result = None

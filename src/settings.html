@@ -408,7 +408,7 @@
             <ul class="tips">
               <li><b>启动服务</b>后才会显示彩虹光边与顶部指示窗，并加载语音模型与 Agent。</li>
               <li>说一句话即可下指令；运行中再说一句会作为同优先级插话。</li>
-              <li>双击 <kbd>Esc</kbd> 强制停止当前任务；点「停止服务」会关闭全部悬浮层并停止服务。</li>
+            <li>开始插话时会中断旧操作，识别后重新看屏。说“暂停”“继续”“停止”或使用悬浮按钮控制。双击 <kbd>Esc</kbd> 终止当前任务。</li>
               <li id="tipPerms">首次启动会请求屏幕录制、辅助功能、输入监控、麦克风权限。</li>
             </ul>
           </div>
@@ -467,6 +467,8 @@
         <div class="card">
           <h2>热词上下文</h2>
           <div class="row">
+            <label class="chk"><input type="checkbox" id="voicePreview"> 显示本地语音转写预览（实验性）</label>
+            <div class="note">长句每隔约 1.5 秒尝试一次临时识别，可能增加显卡负载。仅最终转写会提交给助手。</div>
             <label class="chk"><input type="checkbox" id="hotwordsEnabled"> 启用热词上下文（本地 Qwen3-ASR，上限 180）</label>
             <label class="chk"><input type="checkbox" id="hotwordsIncludeApps"> 自动加入本机已安装 App 名称</label>
             <button id="previewHotBtn" class="btn ghost small" type="button">刷新热词预览</button>
@@ -500,6 +502,10 @@
             <label class="f">规划 max_tokens<input type="number" id="planMaxTokens" min="128" max="4096"></label>
             <label class="f">temperature<input type="number" id="temperature" step="0.1" min="0" max="1"></label>
           </div>
+          <label class="chk" style="margin-top:12px"><input type="checkbox" id="pauseOnMove"> 移动鼠标接管任务（暂停后需手动继续）</label>
+          <label class="chk" id="localWindowsRow" style="margin-top:12px"><input type="checkbox" id="localWindows"> 在本地操作名称唯一的已有窗口（Windows）</label>
+          <label class="chk" style="margin-top:12px"><input type="checkbox" id="adaptiveThinking"> 遇到连续失败时让 DeepSeek Flash 思考一轮</label>
+          <div class="note">思考模式可能增加延迟和费用。仅对 DeepSeek 官方 Flash 生效，不改变自定义请求参数。</div>
           <label class="chk" style="margin-top:12px"><input type="checkbox" id="planEnabled"> 首次规划调用（额外一次带截图的请求 + 约 0.4s；默认关闭，直接进入执行循环）</label>
           <div class="note">每步请求 = 固定规则 + 目标与全部插话 + （可选）计划 + 历史操作记录（滑动窗口，默认 24 条，超出舍弃并标注更早条数）+ 当前环境（App 列表 / 运行中 App / 窗口 / 焦点 AX 树）+ 鼠标坐标 + 上次结果 + 带刻度整屏截图；完整日志写入 userData/runs。</div>
           <details class="adv" id="advBox">
@@ -590,6 +596,7 @@
     return PLAT.isWin ? '本地 Qwen3-ASR（Vulkan / llama.cpp）' : '本地 Qwen3-ASR（MLX）';
   }
   function applyPlatformUi(p) {
+    $('localWindowsRow').style.display = p?.isWin ? '' : 'none';
     PLAT = p || PLAT;
     const mlxOpt = $('optAsrMlx'), vkOpt = $('optAsrVk');
     if (mlxOpt) mlxOpt.style.display = PLAT.isWin ? 'none' : '';
@@ -650,6 +657,10 @@
     $('hotwordsEnabled').checked = c.hotwordsEnabled !== false;
     $('hotwordsIncludeApps').checked = c.hotwordsIncludeApps !== false;
     $('planEnabled').checked = !!c.planEnabled;
+    $('voicePreview').checked = c.voicePreview === true;
+    $('pauseOnMove').checked = c.pauseOnMove !== false;
+    $('localWindows').checked = c.localWindows !== false;
+    $('adaptiveThinking').checked = c.adaptiveThinking === true;
     $('hotwordsExtra').value = c.hotwordsExtra || '';
     // 概览摘要
     $('ovModel').textContent = c.model || 'deepseek-flash';
@@ -671,6 +682,8 @@
       maxSteps: num('maxSteps'), historyLimit: num('historyLimit'), settleMs: num('settleMs'),
       maxTokens: num('maxTokens'), planMaxTokens: num('planMaxTokens'), temperature: num('temperature'),
       planEnabled: $('planEnabled').checked,
+      voicePreview: $('voicePreview').checked, pauseOnMove: $('pauseOnMove').checked,
+      localWindows: $('localWindows').checked, adaptiveThinking: $('adaptiveThinking').checked,
     };
   }
 
@@ -777,7 +790,7 @@
   });
   window.dsapi.onService(applyService);
 
-  const STATE_LABEL = { idle: '待机', resetting: '重置中', planning: '规划中', running: '运行中', done: '待机', stopped: '已停止', error: '出错' };
+  const STATE_LABEL = { paused: '已暂停', listening: '正在聆听', idle: '待机', resetting: '重置中', planning: '规划中', running: '运行中', done: '待机', stopped: '已停止', error: '出错' };
   let lastState = '';
   let lastStatus = null;
   let lastVoice = null;
@@ -830,7 +843,7 @@
     renderStateLabel();
     renderChips();
     $('stStep').textContent = (s.step || 0) + '/' + (s.maxSteps || 0);
-    const running = st === 'running' || st === 'planning' || st === 'resetting';
+    const running = ['running','planning','resetting','paused','listening'].includes(st);
     const finalShown = s.finalMessage && !running && service.on;
     $('stMsg').textContent = !service.on ? stoppedHint() : ((finalShown && s.message === s.finalMessage) ? '' : (s.message || ''));
     if (st === 'resetting' && prev !== 'resetting') {
