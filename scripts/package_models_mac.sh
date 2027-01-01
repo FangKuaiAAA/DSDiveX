@@ -1,8 +1,7 @@
 #!/bin/bash
 # Build the standalone ASR model package (Qwen3-ASR-0.6B-bf16 MLX + Silero VAD).
-# Archive layout: models/Qwen3-ASR-0.6B-bf16/... and models/silero_vad.onnx
-# Users extract it to: ~/Documents/DSDiveXMODLE/
-#   -> yields ~/Documents/DSDiveXMODLE/models/...
+# Archive layout: DSDiveXModel/Qwen3-ASR-0.6B-bf16/... and DSDiveXModel/silero_vad.onnx
+# Users extract it into the DSDiveX program directory (DSDiveX.app/Contents/MacOS)
 # GitHub Release limits each asset to 2 GiB; this script fails if the archive is too large.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -12,7 +11,7 @@ SRC="$ROOT/models"
 OUT_DIR="$ROOT/dist"
 OUT="$OUT_DIR/DSDiveX-models-v${VERSION}-macos-arm64.zip"
 STAGE="$ROOT/build/models-stage"
-STAGE_MODELS="$STAGE/models"
+STAGE_MODELS="$STAGE/DSDiveXModel"
 MODEL_DIR="Qwen3-ASR-0.6B-bf16"
 LIMIT=2147483648  # 2 GiB GitHub asset limit
 
@@ -37,12 +36,11 @@ DSDiveX 独立模型包（macOS Apple Silicon）
   silero_vad.onnx       语音活动检测（VAD）模型
 
 使用方法：
-  1. 将压缩包解压到 ~/Documents/DSDiveXMODLE/
-     （解压后应为：~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16/ 与 .../models/silero_vad.onnx）
+  1. 将压缩包解压到 DSDiveX 程序目录（DSDiveX.app/Contents/MacOS）。
+     （解压后应为：DSDiveX.app/Contents/MacOS/DSDiveXModel/Qwen3-ASR-0.6B-bf16/ 与 .../silero_vad.onnx）
   2. 重新打开 DSDiveX.app；软件启动前会自动检测该位置，检测到后开始加载本地语音模型。
   3. 也可在终端执行：
-     mkdir -p "$HOME/Documents/DSDiveXMODLE"
-     unzip -q DSDiveX-models-v0.1.0-macos-arm64.zip -d "$HOME/Documents/DSDiveXMODLE"
+     unzip -q DSDiveX-models-v0.1.0-macos-arm64.zip -d "/Applications/DSDiveX.app/Contents/MacOS"
 EOF
 
 rm -f "$OUT"

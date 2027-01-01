@@ -42,7 +42,7 @@ set_or_add CFBundleIconFile "$NAME.icns"
 set_or_add LSApplicationCategoryType "public.app-category.productivity"
 set_or_add NSHumanReadableCopyright "DSDiveX — mouse-only GUI agent experiment"
 set_or_add NSMicrophoneUsageDescription "DSDiveX 需要麦克风用于持续语音监听与语音指令转写。"
-set_or_add NSDocumentsFolderUsageDescription "DSDiveX 需要访问“文档/DSDiveXMODLE”目录以读取用户解压的本地语音模型。"
+set_or_add NSDocumentsFolderUsageDescription "DSDiveX 从程序目录/DSDiveXModel 读取本地语音模型。"
 set_or_add NSScreenCaptureUsageDescription "DSDiveX 需要截取屏幕画面以定位操作目标，并使用麦克风进行本地语音监听与转写（音频不保存、不上传）。"
 
 # 2.5) compile native helper with min macOS 13.0 so it runs on older systems
@@ -55,14 +55,17 @@ rm -f "$RES/default_app.asar" "$RES/electron.icns"
 cp "$BUILD/DSDiveX.icns" "$RES/$NAME.icns"
 APP_RES="$RES/app"
 mkdir -p "$APP_RES/native"
-cp "$ROOT/package.json" "$ROOT/main.js" "$ROOT/preload.js" "$APP_RES/"
+cp "$ROOT/package.json" "$ROOT/main.js" "$ROOT/preload.js" "$ROOT/tray-preload.js" "$ROOT/developer-preload.js" "$APP_RES/"
 cp -R "$ROOT/lib" "$ROOT/src" "$ROOT/assets" "$APP_RES/"
 cp -R "$ROOT/voice" "$APP_RES/"
 cp "$ROOT/native/helper" "$ROOT/native/helper.swift" "$APP_RES/native/"
 chmod +x "$APP_RES/native/helper" "$APP/Contents/MacOS/$NAME"
 
-# NOTE: ASR 模型不进 .app（体积大，独立模型包分发）：见 scripts/package_models_mac.sh
-# 应用启动前在 userData/models 检测模型包解压结果
+# 模型固定放到程序可执行文件目录：DSDiveX.app/Contents/MacOS/DSDiveXModel
+if [ -d "$ROOT/DSDiveXModel" ]; then
+  rm -rf "$APP/Contents/MacOS/DSDiveXModel"
+  cp -R "$ROOT/DSDiveXModel" "$APP/Contents/MacOS/DSDiveXModel"
+fi
 
 # 3.5) embed Python runtime + venv site-packages into Resources/python (self-contained voice runtime)
 PY_CFG="$ROOT/.venv/pyvenv.cfg"

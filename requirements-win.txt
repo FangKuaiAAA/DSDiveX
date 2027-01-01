@@ -9,3 +9,5 @@ pillow>=10.0
 onnxruntime>=1.18
 sounddevice>=0.4.6
 comtypes>=1.4
+# Current-user speaker filter (requires DSDiveXModel/speaker-embedding.onnx)
+sherpa-onnx>=1.12,<2

@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>DSDiveX</title>
+<link rel="stylesheet" href="./app-menubar.css">
+<script src="./app-menubar.js" defer></script>
 <style>
   :root {
     color-scheme: dark;
@@ -19,8 +21,12 @@
     --green: #30d158;
     --orange: #ff9f0a;
     --red: #ff453a;
-    --radius: 16px;
-    --radius-sm: 10px;
+    --radius: var(--dsd-radius);
+    --radius-sm: var(--dsd-radius-inner);
+    --window-bg:
+      radial-gradient(900px 420px at 60% -180px, rgba(10, 132, 255, .16), transparent 70%),
+      radial-gradient(760px 420px at 105% -20px, rgba(110, 82, 255, .09), transparent 70%),
+      var(--bg);
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
     --sidebar-w: 216px;
   }
@@ -29,10 +35,7 @@
   body {
     margin: 0; height: 100vh; overflow: hidden;
     color: var(--text);
-    background:
-      radial-gradient(900px 420px at 60% -180px, rgba(10, 132, 255, .16), transparent 70%),
-      radial-gradient(760px 420px at 105% -20px, rgba(110, 82, 255, .09), transparent 70%),
-      var(--bg);
+    background: var(--window-bg);
     font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
     -webkit-font-smoothing: antialiased;
     letter-spacing: .005em;
@@ -45,7 +48,7 @@
   button { font-family: inherit; }
 
   /* ================= 双栏布局（macOS 设置式：左栏导航 + 右侧内容） ================= */
-  .app { display: flex; height: 100vh; overflow: hidden; }
+  .app { display: flex; height: 100vh; overflow: hidden; background: var(--window-bg); }
 
   /* ---------- 左侧半透明侧边栏 ---------- */
   .sidebar {
@@ -57,17 +60,17 @@
     backdrop-filter: blur(28px) saturate(180%);
     border-right: 1px solid var(--stroke);
   }
-  .logo { width: 36px; height: 36px; border-radius: 10px; overflow: hidden; flex: none;
+  .logo { width: 36px; height: 36px; border-radius: var(--radius-sm); overflow: hidden; flex: none;
     background: #10141f; box-shadow: 0 4px 14px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(255, 255, 255, .08); }
   .logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-  .nav { flex: 1; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 2px; padding: 2px 0 8px; }
+  .nav { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 2px; padding: 2px 0 8px; }
   .nav-group { height: 24px; display: flex; align-items: center; padding: 10px 10px 0; font-size: 10.5px; font-weight: 600;
     color: var(--text-3); letter-spacing: .06em; }
   .nav-item {
     -webkit-appearance: none; appearance: none; cursor: pointer;
     display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 10px; flex: none;
-    border: 0; border-radius: 9px; background: transparent; color: var(--text-2);
+    border: 0; border-radius: var(--dsd-radius-inner); background: transparent; color: var(--text-2);
     font-size: 13px; font-weight: 500; text-align: left; letter-spacing: .005em;
     transition: background-color .14s ease, color .14s ease, transform .14s var(--ease-out);
   }
@@ -126,7 +129,7 @@
   .svc-btn:focus-visible, .btn:focus-visible { outline: 2px solid rgba(10, 132, 255, .8); outline-offset: 2px; }
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 
-  .pane-body { flex: 1; overflow-y: auto; padding: 20px 26px 26px; }
+  .pane-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 20px 26px 26px; }
   .view { display: none; max-width: 760px; margin: 0 auto; flex-direction: column; gap: 14px; }
   .view.active { display: flex; animation: viewIn .26s var(--ease-out) both; }
   @keyframes viewIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: none; } }
@@ -147,8 +150,8 @@
   /* 概览页键入输入 */
   .chat-card { padding: 12px 14px; display: flex; align-items: center; gap: 10px; transition: opacity .2s ease; }
   .chat-card.off { opacity: .5; }
-  .chat-card input[type=text] { flex: 1; min-width: 0; height: 38px; padding: 0 14px; border-radius: 12px; font-size: 13.5px; }
-  .chat-card .btn { height: 38px; padding: 0 20px; border-radius: 12px; flex: none; }
+  .chat-card input[type=text] { flex: 1; min-width: 0; height: 38px; padding: 0 14px; border-radius: var(--radius-sm); font-size: 13.5px; }
+  .chat-card .btn { height: 38px; padding: 0 20px; border-radius: var(--radius-sm); flex: none; }
   .chat-card input[type=text]:disabled { cursor: default; }
 
   /* 服务状态总览（Hero） */
@@ -162,9 +165,106 @@
     transition: background-color .25s ease, box-shadow .25s ease; }
   .status-dot.starting, .status-dot.planning, .status-dot.resetting { background: var(--orange); box-shadow: 0 0 0 4px rgba(255, 159, 10, .18); }
   .status-dot.running { background: var(--accent); box-shadow: 0 0 0 4px rgba(10, 132, 255, .22); animation: pulse 1.6s ease-in-out infinite; }
+  .status-dot.waiting_user { background: var(--orange); box-shadow: 0 0 0 4px rgba(255, 159, 10, .2); animation: pulse 1.6s ease-in-out infinite; }
+  .status-dot.listening-off { background: var(--orange); box-shadow: 0 0 0 4px rgba(255, 159, 10, .18); }
+
+  /* Siri 式引导声纹采集 */
+  .voiceprint-panel { margin-top: 14px; padding: 16px; border: 1px solid var(--stroke); border-radius: var(--radius); background: linear-gradient(145deg, rgba(20, 25, 36, .9), rgba(11, 14, 21, .86)); }
+  .voiceprint-panel.listening { border-color: rgba(10, 132, 255, .34); box-shadow: inset 0 0 0 1px rgba(10, 132, 255, .08), 0 18px 42px -30px rgba(10, 132, 255, .55); }
+  .voiceprint-panel.done { border-color: rgba(48, 209, 88, .32); }
+  .voiceprint-top { display: flex; align-items: stretch; }
+  .voiceprint-checks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+  .voiceprint-checks span { padding: 3px 8px; border-radius: 999px; color: var(--text-2); background: var(--bg-input); border: 1px solid var(--stroke); font-size: 11px; }
+  .voiceprint-checks span.ok { color: #7ee596; border-color: rgba(48, 209, 88, .28); background: rgba(48, 209, 88, .08); }
+  .voiceprint-checks span.warn { color: #ffbf55; border-color: rgba(255, 159, 10, .3); background: rgba(255, 159, 10, .08); }
+  .voiceprint-copy { flex: 1; min-width: 0; }
+  .voiceprint-kicker { color: #7bbaff; font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; }
+  .voiceprint-title { margin-top: 4px; color: var(--text); font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
+  .voiceprint-phrase { margin-top: 8px; min-height: 42px; padding: 9px 11px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, .055); border: 1px solid rgba(255, 255, 255, .08); color: #fff; font-size: 14px; font-weight: 600; line-height: 1.5; }
+  .voiceprint-phrase[hidden], .voiceprint-meter[hidden] { display: none; }
+  .voiceprint-progress { display: flex; gap: 6px; margin-top: 10px; }
+  .voiceprint-progress span { width: 30px; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, .12); transition: background-color .2s ease, box-shadow .2s ease; }
+  .voiceprint-progress span.done { background: var(--green); }
+  .voiceprint-progress span.current { background: var(--accent); box-shadow: 0 0 0 3px rgba(10, 132, 255, .16); }
+  .voiceprint-meter { height: 20px; display: flex; align-items: center; gap: 3px; margin-top: 5px; }
+  .voiceprint-meter i { width: 3px; height: 4px; border-radius: 999px; background: #6cb6ff; transition: height .08s linear, opacity .1s ease; opacity: .72; }
+  .voiceprint-actions { display: flex; gap: 8px; margin-top: 14px; }
+  .voiceprint-actions .btn { height: 34px; min-width: 112px; }
+  .voiceprint-actions .btn[hidden] { display: none; }
   .status-dot.done { background: var(--green); box-shadow: 0 0 0 4px rgba(48, 209, 88, .18); }
   .status-dot.error { background: var(--red); box-shadow: 0 0 0 4px rgba(255, 69, 58, .18); }
   .status-dot.stopped { background: #8e8e93; }
+
+  /* 需要用户决定的暂停门：点击、文字或语音回应后恢复任务 */
+  .user-prompt-backdrop {
+    position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; padding: 24px;
+    background: rgba(5, 7, 12, .58); backdrop-filter: blur(10px) saturate(130%);
+  }
+  .user-prompt-backdrop[hidden] { display: none; }
+  .user-prompt-card {
+    width: min(480px, 100%); padding: 20px; color: var(--text);
+    background: #171b24; border: 1px solid rgba(255, 255, 255, .15); border-radius: 16px;
+    box-shadow: 0 28px 72px -20px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .08);
+  }
+  .user-prompt-eyebrow { display: flex; align-items: center; gap: 8px; color: #ffb340; font-size: 12px; font-weight: 650; letter-spacing: .02em; }
+  .user-prompt-eyebrow i { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 4px rgba(255, 159, 10, .16); }
+  .user-prompt-card h3 { margin: 10px 0 8px; font-size: 17px; font-weight: 680; letter-spacing: -.018em; }
+  .user-prompt-message { margin: 0; color: var(--text); font-size: 14px; line-height: 1.55; white-space: pre-wrap; }
+  .user-prompt-detail { margin-top: 8px; color: var(--text-2); font-size: 12px; line-height: 1.45; }
+  .user-prompt-detail:empty { display: none; }
+  .user-prompt-form { display: flex; gap: 8px; margin-top: 14px; }
+  .user-prompt-form input { flex: 1; min-width: 0; height: 36px; }
+  .user-prompt-form .btn { flex: none; height: 36px; }
+  .user-prompt-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  .user-prompt-actions .btn { min-width: 92px; height: 36px; }
+  .user-prompt-hint { margin-top: 12px; color: var(--text-2); font-size: 11.5px; line-height: 1.45; }
+
+  /* 非阻塞提示（如保存位置回报） */
+  .user-notice-banner {
+    position: fixed; top: 44px; right: 20px; z-index: 8500; width: min(430px, calc(100vw - 40px));
+    display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; color: var(--text);
+    background: #171b24; border: 1px solid rgba(255, 255, 255, .15); border-radius: var(--radius-sm);
+    box-shadow: 0 18px 48px -16px rgba(0, 0, 0, .85), inset 0 1px 0 rgba(255, 255, 255, .08);
+  }
+  .user-notice-banner[hidden] { display: none; }
+  .user-notice-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
+  .user-notice-copy strong { font-size: 12.5px; font-weight: 650; }
+  .user-notice-copy span { color: var(--text-2); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+  .user-notice-dismiss { flex: none; border: 0; border-radius: 8px; padding: 5px 9px; color: var(--text); background: rgba(255, 255, 255, .075); cursor: pointer; font: inherit; font-size: 11.5px; }
+  .user-notice-dismiss:hover { background: rgba(255, 255, 255, .12); }
+
+  .policy-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--stroke); }
+  .policy-copy { flex: 1; min-width: 0; display: grid; gap: 3px; }
+  .policy-copy strong { font-size: 13px; font-weight: 620; color: var(--text); }
+  .policy-copy span { color: var(--text-2); font-size: 11.5px; line-height: 1.4; }
+  .policy-row .select-shell { flex: none; width: 132px; }
+  .policy-row .select-trigger { min-height: 32px; height: 32px; padding: 0 32px 0 10px; border-radius: var(--radius-sm); font-size: 12px; }
+  .policy-row .select-menu { min-width: 132px; padding: 5px; gap: 3px; }
+  .policy-row .select-option { min-height: 32px; padding: 0 9px; font-size: 12px; }
+  .policy-row .select-option[aria-selected="true"]::after { content: none; }
+  .policy-row .select-option:hover,
+  .policy-row .select-option.is-active { background: rgba(255, 255, 255, .075); color: var(--text); box-shadow: none; }
+  .policy-row .select-option:active { background: rgba(255, 255, 255, .11); }
+  .policy-row .select-option[aria-selected="true"],
+  .policy-row .select-option[aria-selected="true"]:hover,
+  .policy-row .select-option[aria-selected="true"].is-active { background: rgba(10, 132, 255, .24); color: #fff; box-shadow: inset 0 0 0 1px rgba(10, 132, 255, .34); font-weight: 650; }
+  .policy-auto-row { margin-top: 8px; padding: 12px; border: 1px solid rgba(255, 159, 10, .28); border-radius: var(--radius-sm); background: rgba(255, 159, 10, .055); }
+  .policy-auto-row.on { border-color: rgba(255, 69, 58, .48); background: rgba(255, 69, 58, .075); }
+  .policy-toggle-btn { flex: none; min-width: 68px; height: 32px; padding: 0 12px; border: 1px solid rgba(255, 159, 10, .4); border-radius: var(--radius-sm); color: #ffb340; background: rgba(255, 159, 10, .08); cursor: pointer; font: inherit; font-size: 12px; font-weight: 650; }
+  .policy-toggle-btn:hover { background: rgba(255, 159, 10, .15); }
+  .policy-auto-row.on .policy-toggle-btn { color: #ff9d96; border-color: rgba(255, 69, 58, .48); background: rgba(255, 69, 58, .1); }
+
+  .auto-auth-backdrop { position: fixed; inset: 0; z-index: 9500; display: grid; place-items: center; padding: 24px; background: rgba(5, 7, 12, .72); backdrop-filter: blur(12px) saturate(120%); }
+  .auto-auth-backdrop[hidden] { display: none; }
+  .auto-auth-dialog { width: min(500px, 100%); padding: 22px; border: 1px solid rgba(255, 69, 58, .36); border-radius: 16px; background: #171b24; box-shadow: 0 30px 84px -20px rgba(0, 0, 0, .94), inset 0 1px 0 rgba(255, 255, 255, .08); }
+  .auto-auth-icon { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; color: #ffb340; background: rgba(255, 159, 10, .12); font-size: 21px; font-weight: 750; }
+  .auto-auth-dialog h3 { margin: 14px 0 8px; font-size: 18px; font-weight: 700; letter-spacing: -.018em; }
+  .auto-auth-dialog p { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.55; }
+  .auto-auth-risks { margin: 14px 0 0; padding: 11px 12px; border-radius: var(--radius-sm); background: var(--bg-inset); color: var(--text-2); font-size: 12px; line-height: 1.55; }
+  .auto-auth-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .auto-auth-actions .btn { width: 136px; min-width: 136px; flex: 0 0 136px; height: 36px; }
+  .auto-auth-confirm { padding: 0 4px; white-space: nowrap; text-align: center; font-size: 13px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; border-color: rgba(255, 69, 58, .5) !important; background: #c9342b !important; }
+  .auto-auth-confirm:disabled { opacity: .45; cursor: not-allowed; font-size: 12.5px; }
   #stState { font-size: 22px; font-weight: 700; letter-spacing: -.022em; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #stStep { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; font-size: 12.5px; font-weight: 600;
     color: var(--text-2); background: var(--bg-input); border: 1px solid var(--stroke); border-radius: 999px; padding: 4px 11px; }
@@ -205,15 +305,72 @@
   label.f { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 550; color: var(--text-2); letter-spacing: .01em; }
   input[type=text], input[type=password], input[type=number], textarea, select {
     -webkit-appearance: none; appearance: none;
-    background: var(--bg-input); border: 1px solid var(--stroke); border-radius: var(--radius-sm);
+    background-color: #141923; border: 1px solid rgba(255, 255, 255, .13); border-radius: var(--radius-sm);
     color: var(--text); padding: 8px 11px; font: inherit; font-weight: 500; outline: none; color-scheme: dark;
-    transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease;
+    caret-color: var(--accent); -webkit-tap-highlight-color: transparent;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .055), 0 1px 2px rgba(0, 0, 0, .24);
+    transition: border-color .1s ease, box-shadow .1s ease, color .1s ease;
   }
+  input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  input[type=number] { appearance: textfield; -moz-appearance: textfield; }
   select { background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
-    background-position: calc(100% - 16px) 52%, calc(100% - 11px) 52%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 30px; }
+    background-color: #141923; color: #f5f5f7; border-color: rgba(255, 255, 255, .14);
+    background-position: calc(100% - 17px) 52%, calc(100% - 12px) 52%; background-size: 5px 5px;
+    background-repeat: no-repeat; padding-right: 36px; color-scheme: dark;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .32); }
+  select:hover { background-color: #19202c; border-color: rgba(255, 255, 255, .22); }
+  select:active { background-color: #171e29; box-shadow: inset 0 2px 4px rgba(0, 0, 0, .28), 0 0 0 1px rgba(255, 255, 255, .05); }
+  select option, select optgroup { background-color: #151a23 !important; color: #f5f5f7 !important; }
+  select option:checked { background: rgba(10, 132, 255, .32) linear-gradient(0deg, rgba(10, 132, 255, .32), rgba(10, 132, 255, .32)); color: #fff; }
+  select:disabled { background-color: #11151d; border-color: rgba(255, 255, 255, .07); color: var(--text-3); -webkit-text-fill-color: var(--text-3); opacity: 1; }
+  .select-shell { position: relative; width: 100%; }
+  .select-trigger {
+    -webkit-appearance: none; appearance: none; width: 100%; min-height: 38px; padding: 8px 38px 8px 11px;
+    display: flex; align-items: center; text-align: left; position: relative; cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, .14); border-radius: var(--radius-sm); color: #f5f5f7;
+    background: #141923; font: inherit; font-weight: 500; outline: none; color-scheme: dark;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), 0 1px 2px rgba(0, 0, 0, .3);
+    transition: border-color .1s ease, box-shadow .1s ease, background-color .1s ease;
+  }
+  .select-trigger::after {
+    content: ""; position: absolute; right: 15px; top: 50%; width: 6px; height: 6px; margin-top: -5px;
+    border-right: 1.6px solid var(--text-2); border-bottom: 1.6px solid var(--text-2);
+    transform: rotate(45deg); transition: transform .16s var(--ease-out), border-color .1s ease;
+  }
+  .select-trigger:hover { background-color: #19202c; border-color: rgba(255, 255, 255, .22); }
+  .select-trigger:active { background-color: #171e29; box-shadow: inset 0 2px 4px rgba(0, 0, 0, .28), 0 0 0 2px rgba(10, 132, 255, .16); }
+  .select-trigger[aria-expanded="true"] { background-color: #171e29; border-color: rgba(10, 132, 255, .72); box-shadow: 0 0 0 3px rgba(10, 132, 255, .18); }
+  .select-trigger[aria-expanded="true"]::after { transform: translateY(3px) rotate(225deg); border-color: #7bbaff; }
+  .select-trigger:focus-visible { border-color: rgba(10, 132, 255, .8); box-shadow: 0 0 0 3px rgba(10, 132, 255, .22); }
+  .select-trigger:disabled { background-color: #11151d; border-color: rgba(255, 255, 255, .07); color: var(--text-3); cursor: default; }
+  .select-menu {
+    position: absolute; z-index: 60; left: 0; right: 0; top: calc(100% + 7px); padding: 6px;
+    display: flex; flex-direction: column; gap: 4px;
+    border-radius: var(--dsd-radius); border: 1px solid rgba(255, 255, 255, .14);
+    background: linear-gradient(180deg, rgba(28, 33, 44, .985), rgba(17, 21, 30, .985));
+    box-shadow: 0 22px 52px -14px rgba(0, 0, 0, .82), 0 4px 12px rgba(0, 0, 0, .36), inset 0 1px 0 rgba(255, 255, 255, .1);
+    -webkit-backdrop-filter: blur(24px) saturate(165%); backdrop-filter: blur(24px) saturate(165%);
+    transform-origin: 50% 0; animation: selectMenuIn .16s var(--ease-out) both;
+  }
+  .select-menu[hidden] { display: none; }
+  .select-option {
+    -webkit-appearance: none; appearance: none; width: 100%; border: 0; cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    min-height: 38px; padding: 8px 10px; border-radius: var(--dsd-radius-inner); background: transparent; color: var(--text-2);
+    font: inherit; font-size: 12.5px; font-weight: 550; text-align: left; outline: none;
+    transition: background-color .1s ease, color .1s ease;
+  }
+  .select-option:hover, .select-option.is-active { background: rgba(255, 255, 255, .075); color: var(--text); }
+  .select-option[aria-selected="true"] { background: rgba(10, 132, 255, .18); color: #fff; box-shadow: inset 0 0 0 1px rgba(10, 132, 255, .2); }
+  .select-option[aria-selected="true"]::after { content: "✓"; color: #72b8ff; font-weight: 700; flex: none; }
+  .select-option:active { background: rgba(10, 132, 255, .26); }
+  .select-option:focus-visible { box-shadow: inset 0 0 0 2px rgba(10, 132, 255, .72); }
+  @keyframes selectMenuIn { from { opacity: 0; transform: translateY(-4px) scale(.985); } to { opacity: 1; transform: none; } }
   textarea { width: 100%; min-height: 52px; resize: vertical; line-height: 1.55; }
   input::placeholder, textarea::placeholder { color: var(--text-3); }
-  input:focus, textarea:focus, select:focus { border-color: rgba(10, 132, 255, .75); background: rgba(10, 132, 255, .06); box-shadow: 0 0 0 3px rgba(10, 132, 255, .22); }
+  input:focus, textarea:focus, select:focus { border-color: rgba(10, 132, 255, .75); background-color: #141923; box-shadow: 0 0 0 3px rgba(10, 132, 255, .2), inset 0 1px 0 rgba(255, 255, 255, .07); }
+  input:disabled, textarea:disabled { background-color: #0d1017; border-color: rgba(255, 255, 255, .05); color: var(--text-3); -webkit-text-fill-color: var(--text-3); opacity: .55; cursor: not-allowed; box-shadow: none; }
+  .dimmable-disabled { opacity: .42; filter: saturate(.55); }
 
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   .btn {
@@ -241,6 +398,8 @@
   .bad { color: #ff7a70; font-weight: 600; }
   .chk { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); font-weight: 500; }
   .chk input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--accent); }
+  label.inline-num { flex-direction: row; align-items: center; gap: 8px; }
+  label.inline-num input { width: 84px; }
 
   details.adv { margin-top: 14px; border-top: 1px solid rgba(255, 255, 255, .06); padding-top: 12px; }
   details.adv > summary { cursor: pointer; color: var(--text-2); font-weight: 600; font-size: 12.5px; list-style: none;
@@ -254,7 +413,7 @@
 
   .about-card { padding: 26px 22px 20px; }
   .about-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 5px; }
-  .about-logo { width: 84px; height: 84px; border-radius: 20px; overflow: hidden; flex: none; margin-bottom: 6px;
+  .about-logo { width: 84px; height: 84px; border-radius: var(--radius); overflow: hidden; flex: none; margin-bottom: 6px;
     background: #10141f; box-shadow: 0 14px 34px -10px rgba(0, 0, 0, .75), inset 0 0 0 1px rgba(255, 255, 255, .08); }
   .about-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .about-title { font-size: 24px; font-weight: 700; letter-spacing: -.025em; line-height: 1.15; }
@@ -264,10 +423,21 @@
   .about-divider { height: 1px; background: rgba(255, 255, 255, .06); margin: 18px 0 6px; }
   .about-kv dd { font-weight: 550; }
   .about-foot { margin-top: 10px; text-align: center; color: var(--text-3); font-size: 12px; }
+  .developer-entry { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 2px 0 4px; }
+  .developer-link {
+    -webkit-appearance: none; appearance: none; border: 0; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 5px; padding: 6px 9px; border-radius: var(--dsd-radius-inner);
+    color: #72b8ff; background: transparent; font: inherit; font-size: 12.5px; font-weight: 600;
+    text-decoration: underline; text-decoration-color: rgba(114, 184, 255, .48); text-underline-offset: 3px;
+    transition: background-color .1s ease, color .1s ease, transform .12s var(--ease-out);
+  }
+  .developer-link:hover { color: #9acbff; background: rgba(10, 132, 255, .1); text-decoration-color: transparent; }
+  .developer-link:active { transform: scale(.97); }
+  .developer-link:focus-visible { outline: 2px solid rgba(10, 132, 255, .72); outline-offset: 1px; }
   pre#log { margin: 0; height: 380px; overflow: auto; background: var(--bg-inset); border: 1px solid var(--stroke);
-    border-radius: 12px; padding: 10px 12px; font: 11.5px/1.65 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text-2); white-space: pre-wrap; word-break: break-all; }
+    border-radius: var(--radius-sm); padding: 10px 12px; font: 11.5px/1.65 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text-2); white-space: pre-wrap; word-break: break-all; }
   .log-user { color: #ffb340; }
-  .tbl-wrap { max-height: 340px; overflow: auto; border: 1px solid var(--stroke); border-radius: 12px; background: var(--bg-inset); }
+  .tbl-wrap { max-height: 340px; overflow: auto; border: 1px solid var(--stroke); border-radius: var(--radius-sm); background: var(--bg-inset); }
   table.req { width: 100%; border-collapse: separate; border-spacing: 0; font: 11.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
     color: var(--text-2); font-variant-numeric: tabular-nums; }
   table.req th { position: sticky; top: 0; z-index: 1; background: rgba(20, 22, 30, .96); color: var(--text-3);
@@ -276,7 +446,7 @@
   table.req tr.ok td { color: #5ee08a; }
   table.req tr.err td { color: #ff7a70; }
   table.req tr.end td { color: #ffb340; }
-  .final { margin-top: 12px; padding: 12px 16px; border-radius: 12px; background: rgba(48, 209, 88, .08);
+  .final { margin-top: 12px; padding: 12px 16px; border-radius: var(--radius-sm); background: rgba(48, 209, 88, .08);
     border: 1px solid rgba(48, 209, 88, .26); color: #a9f0b7; font-weight: 600; font-size: 13.5px; white-space: pre-wrap; word-break: break-word; }
 
   /* 底部保存栏（内容区固定底部） */
@@ -291,7 +461,7 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .nav-item:hover { background: rgba(255, 255, 255, .06); color: var(--text); }
+    .nav-item:hover { background: rgba(255, 255, 255, .075); color: var(--text); }
     .nav-item.active:hover { background: rgba(10, 132, 255, .2); }
     .svc-btn.start:hover { background: linear-gradient(180deg, #42a2ff, #1a8dff);
       box-shadow: 0 8px 22px -6px rgba(10, 132, 255, .8), inset 0 1px 0 rgba(255, 255, 255, .3); }
@@ -304,14 +474,19 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .view.active { animation-name: fade; }
+    .select-menu { animation: none; }
+    .select-trigger::after { transition: none; }
     .nav-item, .svc-btn, .btn { transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
     .nav-item:active, .svc-btn:active, .btn:active { transform: none; }
-    .status-dot.running, .svc-pill.starting i { animation: none; }
+    .status-dot.running, .status-dot.waiting_user, .svc-pill.starting i { animation: none; }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
     .sidebar, .pane-head, .savebar { -webkit-backdrop-filter: none; backdrop-filter: none; background: #0e1017; }
     .card, .hero { background: #14161d; }
     .chip, .svc-pill, .btn { background: #1a1d26; }
+    select { background-color: #141923; border-color: #4a5363; }
+    .select-menu { -webkit-backdrop-filter: none; backdrop-filter: none; background: #141923; border-color: #4a5363; }
+    .select-trigger { background: #141923; border-color: #4a5363; }
   }
 </style>
 </head>
@@ -336,6 +511,10 @@
       <button class="nav-item" type="button" data-view="run" data-title="任务与运行">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.2 4.6h11.6M2.2 8h11.6M2.2 11.4h11.6"/><circle cx="5.6" cy="4.6" r="1.5" fill="var(--bg)"/><circle cx="10.4" cy="8" r="1.5" fill="var(--bg)"/><circle cx="6.8" cy="11.4" r="1.5" fill="var(--bg)"/></svg>
         <span>任务与运行</span>
+      </button>
+      <button class="nav-item" type="button" data-view="policy" data-title="授权与通知">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 1.8 13 4v3.8c0 3.1-1.9 5.3-5 6.4-3.1-1.1-5-3.3-5-6.4V4l5-2.2Z"/><path d="m5.8 8 1.5 1.5 2.9-3.1" stroke-linecap="round"/></svg>
+        <span>授权与通知</span>
       </button>
       <div class="nav-group">监控</div>
       <button class="nav-item" type="button" data-view="requests" data-title="请求调用">
@@ -447,12 +626,18 @@
           <h2>语音识别（ASR）</h2>
           <div class="grid">
             <label class="f">识别引擎
-              <select id="asrProvider">
-                <option value="qwen3mlx" id="optAsrMlx">本地 Qwen3-ASR-0.6B（MLX，Apple 芯片，默认）</option>
-                <option value="qwen3vulkan" id="optAsrVk">本地 Qwen3-ASR-0.6B GGUF（Vulkan / llama.cpp，默认）</option>
-                <option value="deepseek">云端 DeepSeek ASR（/v1/tools/asr）</option>
-                <option value="none">无语音模式（通过键入使用）（实验性）</option>
-              </select>
+              <input type="hidden" id="asrProvider" value="qwen3vulkan">
+              <div class="select-shell">
+                <button type="button" class="select-trigger" id="asrTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="asrMenu">
+                  <span id="asrValue">本地 Qwen3-ASR-0.6B GGUF（Vulkan / llama.cpp）</span>
+                </button>
+                <div class="select-menu" id="asrMenu" role="listbox" aria-label="识别引擎" hidden>
+                  <button type="button" class="select-option" role="option" id="optAsrMlx" data-value="qwen3mlx">本地 Qwen3-ASR-0.6B（MLX，Apple 芯片）</button>
+                  <button type="button" class="select-option" role="option" id="optAsrVk" data-value="qwen3vulkan">本地 Qwen3-ASR-0.6B GGUF（Vulkan / llama.cpp）</button>
+                  <button type="button" class="select-option" role="option" data-value="deepseek">云端 DeepSeek ASR（/v1/tools/asr）</button>
+                  <button type="button" class="select-option" role="option" data-value="none">无语音模式（通过键入使用）</button>
+                </div>
+              </div>
             </label>
             <label class="f">ASR API Key（仅云端模式，留空沿用上方 DeepSeek API Key）
               <input type="password" id="asrApiKey" placeholder="留空 = 使用上方 API Key" autocomplete="off">
@@ -461,13 +646,13 @@
               <input type="text" id="asrBaseUrl" placeholder="https://api.deepseek.com">
             </label>
           </div>
-          <div class="note" id="asrNote">本地 Qwen3-ASR（MLX）：Silero VAD 切句 → MLX 加速转写（qwen3-asr-mlx，约 1.5GB）；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。</div>
-          <div class="note" id="modelsNote">独立模型包位置：~/Documents/DSDiveXMODLE/models（将 DSDiveX-models-v0.1.0-macos-arm64.zip 解压到 ~/Documents/DSDiveXMODLE/；启动服务时自动检测该位置）</div>
+          <div class="note" id="asrNote">本地 Qwen3-ASR（MLX）：Silero VAD 切句 → MLX 加速转写（qwen3-asr-mlx，约 1.5GB）；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）与热词 `prompt` 上下文 POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。</div>
+          <div class="note" id="modelsNote">模型目录：程序目录/DSDiveXModel（将独立模型包解压到程序目录；启动服务时只检测该文件夹）</div>
         </div>
         <div class="card">
           <h2>热词上下文</h2>
           <div class="row">
-            <label class="chk"><input type="checkbox" id="hotwordsEnabled"> 启用热词上下文（本地 Qwen3-ASR，上限 180）</label>
+            <label class="chk"><input type="checkbox" id="hotwordsEnabled"> 启用热词上下文（本地 Qwen3-ASR / 云端 DeepSeek ASR，上限 180）</label>
             <label class="chk"><input type="checkbox" id="hotwordsIncludeApps"> 自动加入本机已安装 App 名称</label>
             <button id="previewHotBtn" class="btn ghost small" type="button">刷新热词预览</button>
             <span id="hotwordsStat" class="hint">热词 —/180</span>
@@ -475,8 +660,35 @@
           <label class="f" style="margin-top:10px">附加热词（开发者 / 网站 / 系统操作词等，逗号或换行分隔；优先级低于本机 App 与内置词，超出 180 会截断）
             <textarea id="hotwordsExtra" rows="2" placeholder="例如：GitHub, VS Code, React, 飞书, 聚焦搜索"></textarea>
           </label>
-          <div id="hotwordsPreview" class="note" style="max-height:96px;overflow:auto;background:var(--bg-inset);border:1px solid var(--stroke);border-radius:10px;padding:8px 10px;margin-top:8px;color:var(--text-2)"></div>
-          <div class="note">热词作为 Qwen3-ASR 的 system 上下文传入，用于偏向 GitHub / VS Code / 本机 App 名等专有名词的写法；保存后若引擎或热词设置变化，服务运行中会自动重启语音进程。</div>
+          <div id="hotwordsPreview" class="note" style="max-height:96px;overflow:auto;background:var(--bg-inset);border:1px solid var(--stroke);border-radius:var(--radius-sm);padding:8px 10px;margin-top:8px;color:var(--text-2)"></div>
+          <div class="note">本地模式下热词作为 Qwen3-ASR 的 system 上下文传入；云端 DeepSeek ASR 模式下作为 `/v1/tools/asr` 的 `prompt` 上下文提交，用于偏向 GitHub / VS Code / 本机 App 名等专有名词的写法。保存后若引擎或热词设置变化，服务运行中会自动重启语音进程。</div>
+        </div>
+        <div class="card">
+          <h2>说话人过滤 <span class="hint">当前用户声纹 · sherpa-onnx</span></h2>
+          <div class="row">
+            <label class="chk"><input type="checkbox" id="speakerFilterEnabled"> 仅接受当前用户的声音</label>
+            <button id="resetSpeakerBtn" class="btn ghost small" type="button">清除声纹</button>
+          </div>
+          <div class="note" id="speakerStatus">正在检查说话人模型…</div>
+          <div class="voiceprint-panel" id="voiceprintPanel">
+            <div class="voiceprint-top">
+              <div class="voiceprint-copy">
+                <div class="voiceprint-kicker" id="speakerEnrollStep">增强识别</div>
+                <div class="voiceprint-title" id="speakerEnrollTitle">点击增强识别，用三句语音提升识别稳定性</div>
+                <div class="voiceprint-phrase" id="speakerEnrollPhrase" hidden></div>
+                <div class="voiceprint-checks"><span id="vpVolume">音量：待检测</span><span id="vpNoise">环境：待检测</span><span id="vpContent">内容：待核对</span></div>
+                <div class="voiceprint-progress" id="speakerEnrollProgress" aria-label="采集进度">
+                  <span data-step="1"></span><span data-step="2"></span><span data-step="3"></span>
+                </div>
+                <div class="voiceprint-meter" id="speakerEnrollMeter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              </div>
+            </div>
+            <div class="voiceprint-actions">
+              <button class="btn primary" id="startSpeakerEnrollBtn" type="button">增强识别</button>
+              <button class="btn ghost" id="cancelSpeakerEnrollBtn" type="button" hidden>取消采集</button>
+            </div>
+          </div>
+          <div class="note">轻量方案使用 sherpa-onnx 的说话人嵌入模型逐个校验 VAD 语音段：相似度低于阈值的其他人声不会送入 ASR；阈值属于高级参数，请在“关于 → 开发者选项”中调整。<br><b>声纹采集需在安静环境下进行</b>，否则背景人声、音乐、回声或混响会降低识别准确度。</div>
         </div>
       </section>
 
@@ -491,12 +703,11 @@
         </div>
         <div class="card">
           <h2>运行参数</h2>
-          <div class="grid" style="grid-template-columns:repeat(3,1fr)">
-            <label class="f">最大步数<input type="number" id="maxSteps" min="3" max="80"></label>
+          <div class="grid" style="grid-template-columns:repeat(2,1fr)">
             <label class="f">历史滑动窗口条数
               <input type="number" id="historyLimit" min="4" max="80">
             </label>
-            <label class="f">执行 max_tokens<input type="number" id="maxTokens" min="8" max="256"></label>
+            <label class="f">执行 max_tokens<input type="number" id="maxTokens" min="160" max="8192"></label>
             <label class="f">规划 max_tokens<input type="number" id="planMaxTokens" min="128" max="4096"></label>
             <label class="f">temperature<input type="number" id="temperature" step="0.1" min="0" max="1"></label>
           </div>
@@ -513,6 +724,47 @@
               </div>
             </div>
           </details>
+        </div>
+      </section>
+
+      <!-- 授权与通知 -->
+      <section class="view" id="view-policy">
+        <div class="card">
+          <h2>授权策略与通知</h2>
+          <div class="policy-row">
+            <div class="policy-copy"><strong>保存位置 / 文档查找</strong><span>保存、另存、导出、移动或复制后，文件位置是否提示或询问。</span></div>
+            <input type="hidden" id="userSaveLocationAction" value="notify">
+            <div class="select-shell">
+              <button type="button" class="select-trigger" id="savePolicyTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="savePolicyMenu"><span id="savePolicyValue">通知</span></button>
+              <div class="select-menu" id="savePolicyMenu" role="listbox" aria-label="保存位置操作策略" hidden>
+                <button type="button" class="select-option" role="option" data-value="notify">通知</button>
+                <button type="button" class="select-option" role="option" data-value="ask">询问授权</button>
+                <button type="button" class="select-option" role="option" data-value="auto">自动授权</button>
+              </div>
+            </div>
+          </div>
+          <div class="policy-row">
+            <div class="policy-copy"><strong>财产 / 设备安全</strong><span>覆盖、替换、删除、关闭未保存内容、退出或其他风险操作。</span></div>
+            <input type="hidden" id="userSensitiveAction" value="ask">
+            <div class="select-shell">
+              <button type="button" class="select-trigger" id="sensitivePolicyTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="sensitivePolicyMenu"><span id="sensitivePolicyValue">询问授权</span></button>
+              <div class="select-menu" id="sensitivePolicyMenu" role="listbox" aria-label="财产与设备安全策略" hidden>
+                <button type="button" class="select-option" role="option" data-value="notify">通知</button>
+                <button type="button" class="select-option" role="option" data-value="ask">询问授权</button>
+                <button type="button" class="select-option" role="option" data-value="auto">自动授权</button>
+              </div>
+            </div>
+          </div>
+          <div class="policy-row policy-auto-row">
+            <div class="policy-copy"><strong>全权自动授权</strong><span id="userAutoAuthorizeState">当前为关闭状态。启用后不提示、不中断，所有操作全部自动执行。</span></div>
+            <button class="policy-toggle-btn" id="userAutoAuthorizeBtn" type="button">启用</button>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:10px">
+            <label class="chk"><input type="checkbox" id="userNoticePopupEnabled"> 主窗口提示/确认卡片</label>
+            <label class="chk"><input type="checkbox" id="userNoticeToastEnabled"> Windows 系统吐司通知</label>
+            <label class="chk"><input type="checkbox" id="userNoticeSoundEnabled"> Windows 吐司提示音</label>
+          </div>
+          <div class="note" id="userDecisionNote">通知：执行后告知位置和做了什么；询问授权：可选择同意、取消或自行处理后回到软件继续；自动授权：不提示、不中断。</div>
         </div>
       </section>
 
@@ -569,6 +821,9 @@
           </dl>
           <div class="about-foot">个人和 WorkBuddy 完成。</div>
         </div>
+        <div class="developer-entry">
+          <button id="openDeveloperBtn" class="developer-link" type="button">开发者选项 <span aria-hidden="true">→</span></button>
+        </div>
       </section>
 
     </div>
@@ -579,11 +834,132 @@
   </div>
 </div>
 
+<div class="user-notice-banner" id="userNoticeBanner" role="status" aria-live="polite" hidden>
+  <div class="user-notice-copy">
+    <strong id="userNoticeTitle">DSDiveX 提示</strong>
+    <span id="userNoticeMessage"></span>
+  </div>
+  <button class="user-notice-dismiss" id="userNoticeDismiss" type="button">知道了</button>
+</div>
+
+<div class="auto-auth-backdrop" id="autoAuthBackdrop" hidden>
+  <section class="auto-auth-dialog" role="alertdialog" aria-modal="true" aria-labelledby="autoAuthTitle" aria-describedby="autoAuthDesc">
+    <div class="auto-auth-icon" aria-hidden="true">!</div>
+    <h3 id="autoAuthTitle">启用全权自动授权？</h3>
+    <p id="autoAuthDesc">启用后，DSDiveX 将不提示、不询问、不中断，由软件自行决定并继续全部操作。</p>
+    <div class="auto-auth-risks">
+      <strong>你需要自行承担以下风险：</strong><br>
+      · 文件可能被直接覆盖、替换、删除或移动到非预期位置；<br>
+      · 未保存内容可能被关闭，文档创建或导出可能使用错误路径；<br>
+      · 登录、上传、发送、提交、付款或设备设置等操作可能直接执行；<br>
+      · 软件可能作出与你预期不一致的决定，且无法在操作前阻止。
+    </div>
+    <div class="auto-auth-actions">
+      <button class="btn ghost" id="autoAuthCancel" type="button">取消</button>
+      <button class="btn primary auto-auth-confirm" id="autoAuthConfirm" type="button" disabled>请阅读风险（5）</button>
+    </div>
+  </section>
+</div>
+
+<div class="user-prompt-backdrop" id="userPromptBackdrop" hidden>
+  <section class="user-prompt-card" role="dialog" aria-modal="true" aria-labelledby="userPromptTitle">
+    <div class="user-prompt-eyebrow"><i></i>需要你的确认</div>
+    <h3 id="userPromptTitle">任务已暂停，等待你的决定</h3>
+    <p class="user-prompt-message" id="userPromptMessage"></p>
+    <div class="user-prompt-detail" id="userPromptDetail"></div>
+    <form class="user-prompt-form" id="userPromptForm">
+      <input type="text" id="userPromptInput" autocomplete="off" placeholder="输入回复，或直接说话回应…">
+      <button class="btn ghost" type="submit">发送回复</button>
+    </form>
+    <div class="user-prompt-actions">
+      <button class="btn ghost" id="userPromptDeny" type="button">取消</button>
+      <button class="btn ghost" id="userPromptManual" type="button">我来处理</button>
+      <button class="btn primary" id="userPromptApprove" type="button">允许并继续</button>
+    </div>
+    <div class="user-prompt-hint">也可以直接说“允许”“取消”或补充要求；选择“我来处理”后软件会暂停，你完成操作并回到 DSDiveX 后即可继续。</div>
+  </section>
+</div>
+
 <script>
   const $ = (id) => document.getElementById(id);
   const num = (id) => Number($(id).value);
   // 平台信息：由主进程 runtime:get 注入；默认按 macOS 渲染，Windows 上会自动切换文案
   let PLAT = { isMac: true, isWin: false, label: 'macOS', archLabel: '' };
+  let latestCfg = {};
+  const speakerEnrollmentState = { active: false, phrases: [], count: 0, required: 3, durationMs: 0 };
+  let pendingUserRequest = null;
+  let userResponseBusy = false;
+  let userNoticeTimer = null;
+  let autoAuthCountdownTimer = null;
+  function hideUserNotice() {
+    if (userNoticeTimer) { clearTimeout(userNoticeTimer); userNoticeTimer = null; }
+    const el = $('userNoticeBanner'); if (el) el.hidden = true;
+  }
+  function showUserNotice(notice) {
+    if (!notice || !notice.message) return;
+    $('userNoticeTitle').textContent = notice.title || 'DSDiveX 提示';
+    $('userNoticeMessage').textContent = notice.message;
+    $('userNoticeBanner').hidden = false;
+    if (userNoticeTimer) clearTimeout(userNoticeTimer);
+    userNoticeTimer = setTimeout(hideUserNotice, 12000);
+  }
+  function hideUserPrompt(requestId) {
+    if (requestId && pendingUserRequest && pendingUserRequest.id !== requestId) return;
+    pendingUserRequest = null;
+    userResponseBusy = false;
+    const root = $('userPromptBackdrop');
+    if (root) root.hidden = true;
+    for (const id of ['userPromptApprove', 'userPromptDeny', 'userPromptManual', 'userPromptInput']) {
+      const el = $(id); if (el) el.disabled = false;
+    }
+  }
+  function showUserPrompt(request) {
+    if (!request || !request.id) return;
+    if (pendingUserRequest && pendingUserRequest.id === request.id && !$('userPromptBackdrop').hidden) return;
+    pendingUserRequest = request;
+    userResponseBusy = false;
+    $('userPromptMessage').textContent = request.prompt || '任务正在等待你的决定。';
+    $('userPromptDetail').textContent = request.detail || (request.tool ? '操作：' + request.tool : '');
+    $('userPromptInput').value = '';
+    const approve = $('userPromptApprove'), deny = $('userPromptDeny'), manual = $('userPromptManual');
+    const actions = Array.isArray(request.actions) ? request.actions : [];
+    const a = actions.find((x) => x && x.id === 'approve'), d = actions.find((x) => x && x.id === 'deny'), m = actions.find((x) => x && x.id === 'manual');
+    approve.textContent = (a && a.label) || '允许并继续';
+    deny.textContent = (d && d.label) || '取消';
+    manual.hidden = !m;
+    manual.textContent = (m && m.label) || '我来处理';
+    for (const id of ['userPromptApprove', 'userPromptDeny', 'userPromptManual', 'userPromptInput']) { const el = $(id); if (el) el.disabled = false; }
+    $('userPromptBackdrop').hidden = false;
+    setTimeout(() => { try { deny.focus(); } catch (_) {} }, 0);
+  }
+  async function respondUserPrompt(decision, text) {
+    if (!pendingUserRequest || userResponseBusy) return;
+    userResponseBusy = true;
+    for (const id of ['userPromptApprove', 'userPromptDeny', 'userPromptManual', 'userPromptInput']) { const el = $(id); if (el) el.disabled = true; }
+    const payload = { id: pendingUserRequest.id, source: 'click' };
+    if (decision) payload.decision = decision;
+    if (text != null) payload.text = String(text).trim().slice(0, 500);
+    try {
+      const result = await window.dsapi.respondUser(payload);
+      if (result && result.ok) hideUserPrompt(payload.id);
+      else throw new Error((result && result.error) || '回应失败');
+    } catch (_) {
+      userResponseBusy = false;
+      for (const id of ['userPromptApprove', 'userPromptDeny', 'userPromptManual', 'userPromptInput']) { const el = $(id); if (el) el.disabled = false; }
+    }
+  }
+  $('userPromptApprove').onclick = () => respondUserPrompt('approve', '');
+  $('userPromptDeny').onclick = () => respondUserPrompt('deny', '');
+  $('userPromptManual').onclick = () => respondUserPrompt('manual', '');
+  $('userNoticeDismiss').onclick = hideUserNotice;
+  $('userPromptForm').onsubmit = (event) => {
+    event.preventDefault();
+    const text = $('userPromptInput').value.trim();
+    if (text) respondUserPrompt('', text);
+  };
+  if (window.dsapi.onUserRequest) window.dsapi.onUserRequest(showUserPrompt);
+  if (window.dsapi.onUserResolved) window.dsapi.onUserResolved((response) => hideUserPrompt(response && response.requestId));
+  if (window.dsapi.onNotice) window.dsapi.onNotice(showUserNotice);
   function asrShortLabel(v) {
     if (v === 'none') return '无语音模式（键入）';
     if (v === 'deepseek') return '云端 DeepSeek ASR';
@@ -594,6 +970,7 @@
     const mlxOpt = $('optAsrMlx'), vkOpt = $('optAsrVk');
     if (mlxOpt) mlxOpt.style.display = PLAT.isWin ? 'none' : '';
     if (vkOpt) vkOpt.style.display = PLAT.isWin ? '' : 'none';
+    if (typeof syncAsrSelect === 'function') syncAsrSelect();
     const sub = $('aboutSub'), plat = $('aboutPlatform'), stack = $('aboutStack');
     if (sub) sub.textContent = PLAT.label + ' 桌面 GUI Agent · 语音下指令';
     if (plat) plat.textContent = PLAT.label + ' · ' + PLAT.archLabel;
@@ -602,7 +979,7 @@
       : (PLAT.isWin ? 'Electron 38 · Python helper（Win32 / UIAutomation）· Python 语音（Vulkan）' : 'Electron 38 · helper · Python 语音');
     if (PLAT.isWin) {
       const nt = $('asrNote');
-      if (nt) nt.textContent = '本地 Qwen3-ASR（Vulkan）：Silero VAD 切句 → llama.cpp（llama-server，Vulkan 后端）加载 Qwen3-ASR-0.6B GGUF + mmproj 转写；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。';
+      if (nt) nt.textContent = '本地 Qwen3-ASR（Vulkan）：Silero VAD 切句 → llama.cpp（llama-server，Vulkan 后端）加载 Qwen3-ASR-0.6B GGUF + mmproj 转写；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）与热词 prompt 上下文 POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。';
       const t = $('tipPerms');
       if (t) t.textContent = '首次启动会申请麦克风权限；抓屏、鼠标/键盘模拟与全局按键由内置 Python helper 完成（无需 macOS 辅助功能授权）。';
       const ls = $('permScreenLabel'), la = $('permAxLabel'), ll = $('permListenLabel'), pn = $('permNote');
@@ -614,7 +991,176 @@
     const ov = $('ovAsr');
     if (ov) ov.textContent = asrShortLabel($('asrProvider').value);
   }
-  const FIELD_IDS = ['apiKey','baseUrl','model','customParams','asrProvider','asrApiKey','asrBaseUrl','maxSteps','historyLimit','maxTokens','planMaxTokens','temperature','settleMs'];
+  const FIELD_IDS = ['apiKey','baseUrl','model','customParams','asrProvider','asrApiKey','asrBaseUrl','historyLimit','maxTokens','planMaxTokens','temperature','settleMs'];
+
+  // ---------- 自绘 Apple 风格下拉选择器（原生 option 弹层在 Windows 无法做圆角） ----------
+  const asrSelect = {
+    shell: $('asrTrigger').closest('.select-shell'),
+    trigger: $('asrTrigger'), menu: $('asrMenu'), value: $('asrValue'), input: $('asrProvider'),
+    // 只绑定识别引擎自己的菜单选项。授权与通知页另有独立的下拉控制器，绝不能共享节点或状态。
+    options: Array.from($('asrMenu').querySelectorAll('.select-option')), active: -1,
+  };
+  function asrVisibleOptions() {
+    return asrSelect.options.filter((o) => o.style.display !== 'none');
+  }
+  function syncAsrSelect() {
+    const value = asrSelect.input.value;
+    let label = '';
+    asrSelect.options.forEach((o) => {
+      const selected = o.dataset.value === value;
+      o.setAttribute('aria-selected', selected ? 'true' : 'false');
+      o.tabIndex = -1;
+      if (selected) label = String(o.textContent || '').trim();
+    });
+    asrSelect.value.textContent = label || '请选择识别引擎';
+    if (typeof asrShortLabel === 'function' && $('ovAsr')) $('ovAsr').textContent = asrShortLabel(value);
+  }
+  function setAsrActive(index, focus) {
+    const opts = asrVisibleOptions();
+    if (!opts.length) return;
+    asrSelect.active = Math.max(0, Math.min(opts.length - 1, index));
+    asrSelect.options.forEach((o) => o.classList.remove('is-active'));
+    opts[asrSelect.active].classList.add('is-active');
+    if (focus) { try { opts[asrSelect.active].focus({ preventScroll: true }); } catch (_) {} }
+  }
+  function closeAsrSelect(returnFocus) {
+    if (asrSelect.menu.hidden) return;
+    asrSelect.menu.hidden = true;
+    asrSelect.trigger.setAttribute('aria-expanded', 'false');
+    asrSelect.active = -1;
+    asrSelect.options.forEach((o) => o.classList.remove('is-active'));
+    if (returnFocus) { try { asrSelect.trigger.focus({ preventScroll: true }); } catch (_) {} }
+  }
+  function openAsrSelect(direction) {
+    if (asrSelect.trigger.disabled) return;
+    for (const controller of appleSelectControllers) controller.close();
+    asrSelect.menu.hidden = false;
+    asrSelect.trigger.setAttribute('aria-expanded', 'true');
+    const opts = asrVisibleOptions();
+    let idx = opts.findIndex((o) => o.dataset.value === asrSelect.input.value);
+    if (idx < 0) idx = 0;
+    if (direction === 'last') idx = opts.length - 1;
+    else if (direction === 'next') idx = Math.min(opts.length - 1, idx + 1);
+    else if (direction === 'prev') idx = Math.max(0, idx - 1);
+    setAsrActive(idx, true);
+  }
+  function chooseAsrOption(option) {
+    if (!option) return;
+    asrSelect.input.value = option.dataset.value;
+    syncAsrSelect();
+    asrSelect.input.dispatchEvent(new Event('change', { bubbles: true }));
+    closeAsrSelect(true);
+  }
+  asrSelect.trigger.addEventListener('click', () => {
+    if (asrSelect.menu.hidden) openAsrSelect(); else closeAsrSelect(false);
+  });
+  asrSelect.trigger.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openAsrSelect(e.key === 'ArrowUp' ? 'last' : '');
+    } else if (e.key === 'Escape' || e.key === 'Tab') closeAsrSelect(false);
+  });
+  asrSelect.menu.addEventListener('keydown', (e) => {
+    const opts = asrVisibleOptions();
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setAsrActive(Math.max(0, Math.min(opts.length - 1, asrSelect.active + (e.key === 'ArrowDown' ? 1 : -1))), true);
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault(); setAsrActive(e.key === 'Home' ? 0 : opts.length - 1, true);
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault(); chooseAsrOption(opts[asrSelect.active] || opts[0]);
+    } else if (e.key === 'Escape') { e.preventDefault(); closeAsrSelect(true); }
+    else if (e.key === 'Tab') closeAsrSelect(false);
+  });
+  asrSelect.options.forEach((o) => o.addEventListener('click', () => chooseAsrOption(o)));
+  document.addEventListener('pointerdown', (e) => {
+    if (!asrSelect.menu.hidden && asrSelect.shell && !asrSelect.shell.contains(e.target)) closeAsrSelect(false);
+  });
+
+  const appleSelectControllers = [];
+  function createAppleSelect({ inputId, triggerId, menuId, valueId }) {
+    const input = $(inputId), trigger = $(triggerId), menu = $(menuId), value = $(valueId);
+    const shell = trigger.closest('.select-shell');
+    const options = Array.from(menu.querySelectorAll('.select-option'));
+    let active = -1;
+    let controller = null;
+    const visibleOptions = () => options.filter((o) => o.style.display !== 'none');
+    function sync() {
+      let label = '';
+      options.forEach((option) => {
+        const selected = option.dataset.value === input.value;
+        option.setAttribute('aria-selected', selected ? 'true' : 'false');
+        option.tabIndex = -1;
+        if (selected) label = String(option.textContent || '').trim();
+      });
+      value.textContent = label || '请选择';
+    }
+    function setActive(index, focus) {
+      const list = visibleOptions();
+      if (!list.length) return;
+      active = Math.max(0, Math.min(list.length - 1, index));
+      options.forEach((option) => option.classList.remove('is-active'));
+      list[active].classList.add('is-active');
+      if (focus) { try { list[active].focus({ preventScroll: true }); } catch (_) {} }
+    }
+    function close(returnFocus) {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+      active = -1;
+      options.forEach((option) => option.classList.remove('is-active'));
+      if (returnFocus) { try { trigger.focus({ preventScroll: true }); } catch (_) {} }
+    }
+    function open(direction) {
+      if (trigger.disabled) return;
+      for (const other of appleSelectControllers) if (other !== controller) other.close();
+      if (typeof closeAsrSelect === 'function') closeAsrSelect(false);
+      menu.hidden = false;
+      trigger.setAttribute('aria-expanded', 'true');
+      const list = visibleOptions();
+      let index = list.findIndex((option) => option.dataset.value === input.value);
+      if (index < 0) index = 0;
+      if (direction === 'last') index = list.length - 1;
+      setActive(index, true);
+    }
+    function choose(option) {
+      if (!option) return;
+      input.value = option.dataset.value;
+      sync();
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      close(true);
+    }
+    trigger.addEventListener('click', () => { if (menu.hidden) open(); else close(false); });
+    trigger.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        open(event.key === 'ArrowUp' ? 'last' : '');
+      } else if (event.key === 'Escape' || event.key === 'Tab') close(false);
+    });
+    menu.addEventListener('keydown', (event) => {
+      const list = visibleOptions();
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        setActive(Math.max(0, Math.min(list.length - 1, active + (event.key === 'ArrowDown' ? 1 : -1))), true);
+      } else if (event.key === 'Home' || event.key === 'End') {
+        event.preventDefault(); setActive(event.key === 'Home' ? 0 : list.length - 1, true);
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault(); choose(list[active] || list[0]);
+      } else if (event.key === 'Escape') { event.preventDefault(); close(true); }
+      else if (event.key === 'Tab') close(false);
+    });
+    options.forEach((option) => option.addEventListener('click', () => choose(option)));
+    document.addEventListener('pointerdown', (event) => {
+      if (!menu.hidden && shell && !shell.contains(event.target)) close(false);
+    });
+    sync();
+    controller = { sync, close: () => close(false), open };
+    appleSelectControllers.push(controller);
+    return controller;
+  }
+
+  const savePolicySelect = createAppleSelect({ inputId: 'userSaveLocationAction', triggerId: 'savePolicyTrigger', menuId: 'savePolicyMenu', valueId: 'savePolicyValue' });
+  const sensitivePolicySelect = createAppleSelect({ inputId: 'userSensitiveAction', triggerId: 'sensitivePolicyTrigger', menuId: 'sensitivePolicyMenu', valueId: 'sensitivePolicyValue' });
 
   // ---------- 双栏导航 ----------
   const navBtns = Array.from(document.querySelectorAll('.nav-item'));
@@ -632,23 +1178,109 @@
   }
   navBtns.forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
   showView('overview');
+  if (window.dsapi.onShowView) window.dsapi.onShowView((name) => {
+    if (name && $('view-' + name)) showView(name);
+  });
 
   const CUSTOM_NOTE = $('customParamsNote').textContent;
   function renderAsrMode() {
-    const none = $('asrProvider').value === 'none';
-    for (const id of ['asrApiKey', 'asrBaseUrl', 'hotwordsEnabled', 'hotwordsIncludeApps', 'hotwordsExtra', 'previewHotBtn']) {
-      const el = $(id); if (el) el.disabled = none;
-    }
+    const provider = $('asrProvider').value;
+    const cloud = provider === 'deepseek';
+    const local = provider === 'qwen3mlx' || provider === 'qwen3vulkan';
+    const hotwordsSupported = local || cloud;
+    const none = provider === 'none';
+    const setDisabled = (id, disabled, reason) => {
+      const el = $(id); if (!el) return;
+      el.disabled = disabled;
+      el.title = disabled ? reason : '';
+      const label = el.closest('label');
+      if (label) label.classList.toggle('dimmable-disabled', disabled);
+    };
+    const cloudOnly = '仅云端 DeepSeek ASR 模式使用';
+    const hotwordsReason = '无语音模式下不可用';
+    const voiceOnly = '无语音模式下不可用';
+    setDisabled('asrApiKey', !cloud, cloudOnly);
+    setDisabled('asrBaseUrl', !cloud, cloudOnly);
+    for (const id of ['hotwordsEnabled', 'hotwordsIncludeApps', 'hotwordsExtra']) setDisabled(id, !hotwordsSupported, hotwordsReason);
+    setDisabled('previewHotBtn', !hotwordsSupported, hotwordsReason);
+    for (const id of ['speakerFilterEnabled', 'resetSpeakerBtn', 'startSpeakerEnrollBtn', 'cancelSpeakerEnrollBtn']) setDisabled(id, none, voiceOnly);
+    for (const id of ['hotwordsPreview', 'hotwordsStat']) { const el = $(id); if (el) el.classList.toggle('dimmable-disabled', !hotwordsSupported); }
+  }
+  const USER_DECISION_FIELDS = [
+    'userSaveLocationAction', 'userSensitiveAction',
+    'userNoticePopupEnabled', 'userNoticeToastEnabled', 'userNoticeSoundEnabled',
+  ];
+  function renderUserDecisionUi() {
+    const auto = latestCfg.userDecisionAutoAuthorize === true;
+    const savePolicy = $('userSaveLocationAction').value;
+    const sensitivePolicy = $('userSensitiveAction').value;
+    $('savePolicyTrigger').disabled = auto;
+    $('sensitivePolicyTrigger').disabled = auto;
+    if (auto) { savePolicySelect.close(); sensitivePolicySelect.close(); }
+    const button = $('userAutoAuthorizeBtn'), row = button && button.closest('.policy-auto-row');
+    if (button) button.textContent = auto ? '禁用' : '启用';
+    if (row) row.classList.toggle('on', auto);
+    $('userAutoAuthorizeState').textContent = auto
+      ? '已启用。软件不提示、不中断，全部自动执行。'
+      : '关闭。启用后不提示、不中断，所有操作全部自动执行。';
+    const note = $('userDecisionNote');
+    if (!note) return;
+    note.textContent = auto
+      ? '全权自动授权已开启：所有分类策略暂时失效，软件会自行决定并自动继续；请自行承担文件覆盖、删除、错误位置和设备风险。'
+      : '通知：执行后告知位置和做了什么；询问授权：可选择同意、取消或自行处理后回到软件继续；自动授权：不提示、不中断。';
+    note.style.color = auto ? '#ff6f66' : '';
+  }
+  function closeAutoAuthWarning() {
+    if (autoAuthCountdownTimer) { clearInterval(autoAuthCountdownTimer); autoAuthCountdownTimer = null; }
+    $('autoAuthBackdrop').hidden = true;
+  }
+  function openAutoAuthWarning() {
+    const confirm = $('autoAuthConfirm');
+    confirm.disabled = true;
+    confirm.textContent = '请阅读风险（5）';
+    $('autoAuthBackdrop').hidden = false;
+    const until = Date.now() + 5000;
+    if (autoAuthCountdownTimer) clearInterval(autoAuthCountdownTimer);
+    autoAuthCountdownTimer = setInterval(() => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      if (left > 0) { confirm.disabled = true; confirm.textContent = `请阅读风险（${left}）`; return; }
+      clearInterval(autoAuthCountdownTimer); autoAuthCountdownTimer = null;
+      confirm.disabled = false; confirm.textContent = '确认启用';
+    }, 100);
+    setTimeout(() => { try { $('autoAuthCancel').focus(); } catch (_) {} }, 0);
+  }
+  async function setAutoAuthorize(enabled) {
+    try {
+      const saved = await window.dsapi.saveConfig({
+        userDecisionAutoAuthorize: !!enabled,
+        userSaveLocationAction: $('userSaveLocationAction').value,
+        userSensitiveAction: $('userSensitiveAction').value,
+      });
+      applyCfg(saved);
+      addLog({ msg: enabled ? '[策略] 已启用全权自动授权（全部操作不提示、不中断）' : '[策略] 已禁用全权自动授权', level: enabled ? 'warn' : 'info' });
+    } catch (_) {}
   }
   function applyCfg(c) {
     if (!c) return;
+    const previousMaxSteps = Math.max(1, Number(latestCfg.maxSteps) || 50);
+    latestCfg = Object.assign({}, c);
+    const nextMaxSteps = Math.max(1, Math.min(200, Number(latestCfg.maxSteps) || 50));
     for (const k of FIELD_IDS) { if (c[k] != null) $(k).value = c[k]; }
+    syncAsrSelect();
     $('customParamsNote').textContent = CUSTOM_NOTE;
     $('customParamsNote').style.color = '';
     renderAsrMode();
     $('taskPrompt').value = c.taskPrompt || '';
     $('hotwordsEnabled').checked = c.hotwordsEnabled !== false;
     $('hotwordsIncludeApps').checked = c.hotwordsIncludeApps !== false;
+    $('speakerFilterEnabled').checked = c.speakerFilterEnabled !== false;
+    $('userSaveLocationAction').value = ['notify', 'ask', 'auto'].includes(c.userSaveLocationAction) ? c.userSaveLocationAction : 'notify';
+    $('userSensitiveAction').value = ['notify', 'ask', 'auto'].includes(c.userSensitiveAction) ? c.userSensitiveAction : 'ask';
+    savePolicySelect.sync(); sensitivePolicySelect.sync();
+    $('userNoticePopupEnabled').checked = c.userNoticePopupEnabled !== false;
+    $('userNoticeToastEnabled').checked = c.userNoticeToastEnabled !== false;
+    $('userNoticeSoundEnabled').checked = c.userNoticeSoundEnabled !== false;
+    renderUserDecisionUi();
     $('planEnabled').checked = !!c.planEnabled;
     $('hotwordsExtra').value = c.hotwordsExtra || '';
     // 概览摘要
@@ -659,6 +1291,7 @@
     $('ovMaxSteps').textContent = (c.maxSteps || 50) + ' 步';
     $('ovPlan').textContent = c.planEnabled ? '开启' : '关闭';
     refreshHotwordsPreview();
+    if (nextMaxSteps !== previousMaxSteps) syncRequestRowsToConfig(nextMaxSteps);
   }
   function collect() {
     return {
@@ -667,16 +1300,31 @@
       asrProvider: $('asrProvider').value, asrApiKey: $('asrApiKey').value.trim(), asrBaseUrl: $('asrBaseUrl').value.trim(),
       hotwordsEnabled: $('hotwordsEnabled').checked, hotwordsIncludeApps: $('hotwordsIncludeApps').checked,
       hotwordsExtra: $('hotwordsExtra').value.trim(),
+      speakerFilterEnabled: $('speakerFilterEnabled').checked,
+      userDecisionAutoAuthorize: latestCfg.userDecisionAutoAuthorize === true,
+      userSaveLocationAction: $('userSaveLocationAction').value,
+      userSensitiveAction: $('userSensitiveAction').value,
+      userNoticePopupEnabled: $('userNoticePopupEnabled').checked,
+      userNoticeToastEnabled: $('userNoticeToastEnabled').checked,
+      userNoticeSoundEnabled: $('userNoticeSoundEnabled').checked,
       taskPrompt: $('taskPrompt').value.trim(),
-      maxSteps: num('maxSteps'), historyLimit: num('historyLimit'), settleMs: num('settleMs'),
+      historyLimit: num('historyLimit'), settleMs: num('settleMs'),
       maxTokens: num('maxTokens'), planMaxTokens: num('planMaxTokens'), temperature: num('temperature'),
       planEnabled: $('planEnabled').checked,
     };
   }
+  for (const id of USER_DECISION_FIELDS) $(id).addEventListener('change', renderUserDecisionUi);
+  $('userAutoAuthorizeBtn').onclick = () => {
+    if (latestCfg.userDecisionAutoAuthorize === true) setAutoAuthorize(false);
+    else openAutoAuthWarning();
+  };
+  $('autoAuthCancel').onclick = closeAutoAuthWarning;
+  $('autoAuthConfirm').onclick = async () => { closeAutoAuthWarning(); await setAutoAuthorize(true); };
 
   let hotPreviewTimer = null;
   async function refreshHotwordsPreview() {
-    if ($('asrProvider').value === 'none') {
+    const provider = $('asrProvider').value;
+    if (provider === 'none') {
       $('hotwordsStat').textContent = '无语音模式 · 热词不生效';
       $('hotwordsPreview').textContent = '（无语音模式不加载语音识别，热词不会生效）';
       return;
@@ -703,7 +1351,247 @@
   $('hotwordsIncludeApps').onchange = refreshHotwordsPreview;
   $('hotwordsExtra').oninput = scheduleHotPreview;
   $('previewHotBtn').onclick = refreshHotwordsPreview;
-  $('asrProvider').onchange = () => { renderAsrMode(); refreshHotwordsPreview(); };
+  $('asrProvider').onchange = () => { renderAsrMode(); refreshHotwordsPreview(); refreshSpeakerStatus(); };
+
+  function setVoiceprintProgress(count, current) {
+    $('speakerEnrollProgress').querySelectorAll('span').forEach((dot, index) => {
+      dot.className = index < count ? 'done' : (speakerEnrollmentState.active && index === current ? 'current' : '');
+    });
+  }
+  function setSpeakerEnrollmentCheck(id, text, state) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = state || '';
+  }
+  function resetSpeakerEnrollmentChecks() {
+    setSpeakerEnrollmentCheck('vpVolume', '音量：待检测', '');
+    setSpeakerEnrollmentCheck('vpNoise', '环境：待检测', '');
+    setSpeakerEnrollmentCheck('vpContent', '内容：待核对', '');
+  }
+  const SPEAKER_ENROLL_MIN_RMS = 0.005;
+  const SPEAKER_ENROLL_MAX_AMBIENT_RMS = 0.010;
+  const SPEAKER_ENROLL_MIN_SNR_DB = 8.0;
+  const SPEAKER_ENROLL_MAX_VOICE_RATIO = 0.18;
+  function applySpeakerEnrollmentQuality(event, fallback = false) {
+    const speechRms = Number(event && event.speechRms);
+    const ambientRms = Number(event && event.noiseFloor);
+    const snrDb = Number(event && event.noiseDb);
+    const voiceRatio = Number(event && event.voiceActivityRatio);
+    const hasSpeech = Number.isFinite(speechRms) && (speechRms > 0 || event && event.speechRms === 0);
+    if (hasSpeech) {
+      if (speechRms < SPEAKER_ENROLL_MIN_RMS) {
+        setSpeakerEnrollmentCheck('vpVolume', `音量：偏小（${(20 * Math.log10(Math.max(speechRms, 0.00001))).toFixed(0)} dBFS）`, 'warn');
+      } else {
+        setSpeakerEnrollmentCheck('vpVolume', `音量：正常（${(20 * Math.log10(Math.max(speechRms, 0.00001))).toFixed(0)} dBFS）`, 'ok');
+      }
+    } else if (fallback) {
+      setSpeakerEnrollmentCheck('vpVolume', '音量：已检测', 'ok');
+    }
+    if (Number.isFinite(ambientRms) || Number.isFinite(snrDb) || Number.isFinite(voiceRatio)) {
+      const noisy = (Number.isFinite(ambientRms) && ambientRms > SPEAKER_ENROLL_MAX_AMBIENT_RMS) ||
+        (Number.isFinite(snrDb) && snrDb < SPEAKER_ENROLL_MIN_SNR_DB) ||
+        (Number.isFinite(voiceRatio) && voiceRatio > SPEAKER_ENROLL_MAX_VOICE_RATIO);
+      if (noisy) {
+        const detail = Number.isFinite(voiceRatio) && voiceRatio > SPEAKER_ENROLL_MAX_VOICE_RATIO
+          ? '有人声背景'
+          : (Number.isFinite(snrDb) ? `杂音偏大 · SNR ${snrDb.toFixed(0)} dB` : '杂音偏大');
+        setSpeakerEnrollmentCheck('vpNoise', `环境：${detail}`, 'warn');
+      } else {
+        const detail = Number.isFinite(snrDb) ? ` · SNR ${snrDb.toFixed(0)} dB` : '';
+        setSpeakerEnrollmentCheck('vpNoise', `环境：安静${detail}`, 'ok');
+      }
+    } else if (fallback) {
+      setSpeakerEnrollmentCheck('vpNoise', '环境：已检测', 'ok');
+    }
+  }
+  function renderSpeakerEnrollIdle(hasProfile) {
+    speakerEnrollmentState.active = false;
+    speakerEnrollmentState.hasProfile = !!hasProfile;
+    $('voiceprintPanel').className = 'voiceprint-panel' + (hasProfile ? ' done' : '');
+    $('speakerEnrollStep').textContent = '增强识别';
+    $('speakerEnrollTitle').textContent = hasProfile ? '当前声纹已就绪，可随时再次增强' : '点击增强识别，用三句语音提升识别稳定性';
+    $('speakerEnrollPhrase').hidden = true;
+    $('speakerEnrollMeter').hidden = true;
+    resetSpeakerEnrollmentChecks();
+    setVoiceprintProgress(hasProfile ? 3 : 0, -1);
+    const voiceUnavailable = $('asrProvider').value === 'none';
+    $('startSpeakerEnrollBtn').hidden = false;
+    $('startSpeakerEnrollBtn').disabled = voiceUnavailable;
+    $('startSpeakerEnrollBtn').title = voiceUnavailable ? '无语音模式下不可用' : '';
+    $('startSpeakerEnrollBtn').textContent = '增强识别';
+    $('cancelSpeakerEnrollBtn').hidden = true;
+    $('cancelSpeakerEnrollBtn').disabled = false;
+  }
+  function renderSpeakerEnrollmentStarted(event) {
+    speakerEnrollmentState.active = true;
+    speakerEnrollmentState.phrases = Array.isArray(event.phrases) ? event.phrases : [];
+    speakerEnrollmentState.count = 0;
+    speakerEnrollmentState.required = Number(event.required) || 3;
+    speakerEnrollmentState.durationMs = 0;
+    $('voiceprintPanel').className = 'voiceprint-panel listening';
+    $('speakerEnrollStep').textContent = '第 1 / ' + speakerEnrollmentState.required + ' 句';
+    $('speakerEnrollTitle').textContent = '请自然、清楚地读出下面这句话';
+    $('speakerEnrollPhrase').textContent = '“' + (speakerEnrollmentState.phrases[0] || '你好，请帮我打开今天的日程安排') + '”';
+    $('speakerEnrollPhrase').hidden = false;
+    $('speakerEnrollMeter').hidden = false;
+    resetSpeakerEnrollmentChecks();
+    setVoiceprintProgress(0, 0);
+    $('startSpeakerEnrollBtn').hidden = true;
+    $('cancelSpeakerEnrollBtn').hidden = false;
+  }
+  function renderSpeakerEnrollmentProgress(event) {
+    if (!speakerEnrollmentState.active) return;
+    const count = Math.max(0, Number(event.count) || 0);
+    speakerEnrollmentState.count = count;
+    speakerEnrollmentState.durationMs = Number(event.durationMs) || speakerEnrollmentState.durationMs;
+    resetSpeakerEnrollmentChecks();
+    applySpeakerEnrollmentQuality(event);
+    if (!event.accepted) {
+      const reason = String(event.reason || '');
+      if (reason === 'too_short') setSpeakerEnrollmentCheck('vpVolume', '音量：语音太短', 'warn');
+      else if (reason === 'low_volume') setSpeakerEnrollmentCheck('vpVolume', '音量：过小', 'warn');
+      else if (reason === 'clipping') setSpeakerEnrollmentCheck('vpVolume', '音量：出现爆音', 'warn');
+      else if (reason === 'too_noisy') setSpeakerEnrollmentCheck('vpNoise', '环境：有人声或杂音偏大', 'warn');
+      else if (reason === 'content_mismatch') {
+        setSpeakerEnrollmentCheck('vpContent', '内容：与提示句不符', 'warn');
+      }
+      const titles = {
+        too_short: '刚才那句太短，请完整再读一遍',
+        low_volume: '声音太小，请稍微提高音量',
+        clipping: '声音出现爆音，请离麦克风稍远一点并降低音量',
+        too_noisy: '检测到环境杂音偏大，请保持环境安静后重试',
+        content_mismatch: '识别内容与提示句不一致，请按原句重新朗读',
+      };
+      $('speakerEnrollTitle').textContent = titles[reason] || '本句未通过质量检查，请再说一次';
+      $('speakerEnrollPhrase').textContent = '“' + (speakerEnrollmentState.phrases[count] || '') + '”';
+      setVoiceprintProgress(count, count);
+      return;
+    }
+    setSpeakerEnrollmentCheck('vpContent', '内容：核对通过', 'ok');
+    const next = Math.min(count, speakerEnrollmentState.required - 1);
+    const seconds = (speakerEnrollmentState.durationMs / 1000).toFixed(1);
+    $('speakerEnrollStep').textContent = `第 ${Math.min(count + 1, speakerEnrollmentState.required)} / ${speakerEnrollmentState.required} 句 · 已采集 ${seconds} 秒`;
+    $('speakerEnrollTitle').textContent = '三项检查通过，继续下一句';
+    $('speakerEnrollPhrase').textContent = '“' + (speakerEnrollmentState.phrases[next] || '') + '”';
+    setVoiceprintProgress(count, next);
+  }
+  function renderSpeakerEnrollmentDone(event) {
+    speakerEnrollmentState.active = false;
+    speakerEnrollmentState.hasProfile = true;
+    const seconds = ((Number(event.durationMs) || speakerEnrollmentState.durationMs) / 1000).toFixed(1);
+    $('voiceprintPanel').className = 'voiceprint-panel done';
+    $('speakerEnrollStep').textContent = '增强完成';
+    $('speakerEnrollTitle').textContent = `增强识别已生效（${Number(event.count) || 3} 句 / ${seconds} 秒）`;
+    $('speakerEnrollPhrase').hidden = true;
+    $('speakerEnrollMeter').hidden = true;
+    applySpeakerEnrollmentQuality(event, true);
+    setSpeakerEnrollmentCheck('vpContent', '内容：核对通过', 'ok');
+    setVoiceprintProgress(3, -1);
+    $('startSpeakerEnrollBtn').hidden = false;
+    $('startSpeakerEnrollBtn').disabled = false;
+    $('startSpeakerEnrollBtn').textContent = '增强识别';
+    $('cancelSpeakerEnrollBtn').hidden = true;
+  }
+  function updateSpeakerMeter(level) {
+    if (!speakerEnrollmentState.active) return;
+    const v = Math.max(0, Math.min(1, Number(level) || 0));
+    $('speakerEnrollMeter').querySelectorAll('i').forEach((bar, index) => {
+      const shape = 0.45 + 0.55 * Math.abs(Math.sin((index + 1) * 1.37 + Date.now() / 110));
+      bar.style.height = Math.round(3 + v * shape * 15) + 'px';
+    });
+  }
+  $('startSpeakerEnrollBtn').onclick = async () => {
+    $('startSpeakerEnrollBtn').disabled = true;
+    $('speakerEnrollTitle').textContent = '正在准备麦克风与声纹模型…';
+    const result = await window.dsapi.startSpeakerEnrollment();
+    if (!result || !result.ok) {
+      $('startSpeakerEnrollBtn').disabled = false;
+      $('speakerEnrollTitle').textContent = (result && result.error) || '无法开始增强识别';
+      $('speakerStatus').textContent = (result && result.error) || '无法开始增强识别';
+      $('speakerStatus').style.color = '#ffb340';
+    }
+  };
+  $('cancelSpeakerEnrollBtn').onclick = async () => {
+    $('cancelSpeakerEnrollBtn').disabled = true;
+    await window.dsapi.cancelSpeakerEnrollment();
+  };
+  if (window.dsapi.onVoiceLevel) window.dsapi.onVoiceLevel(updateSpeakerMeter);
+
+  async function refreshSpeakerStatus(rt) {
+    const el = $('speakerStatus');
+    if (!el) return;
+    try {
+      const info = rt || await window.dsapi.getRuntime();
+      if ($('asrProvider').value === 'none') {
+        el.textContent = '无语音模式：说话人过滤不会启用。';
+        el.style.color = '';
+        if (!speakerEnrollmentState.active) renderSpeakerEnrollIdle(false);
+        return;
+      }
+      if (!info || !info.speakerModel) {
+        el.textContent = '未检测到说话人嵌入模型（DSDiveXModel/speaker-embedding.onnx）；当前会降级为普通识别。';
+        el.style.color = '#ffb340';
+        if (!speakerEnrollmentState.active) renderSpeakerEnrollIdle(false);
+        return;
+      }
+      if (info.speakerProfile && info.speakerCalibrating) {
+        const seconds = Math.max(0, Number(info.speakerCalibrationMs) || 0) / 1000;
+        el.textContent = `模型：${info.speakerModel} · 声纹校准中（已采集 ${Number(info.speakerProfileCount) || 1} 句 / ${seconds.toFixed(1)} 秒）· 请继续说 2 句正常语音；校准完成前不会因阈值拒绝 · 配置阈值 ${Number(latestCfg.speakerThreshold) || 0.65}`;
+        el.style.color = '#ffb340';
+        if (!speakerEnrollmentState.active) renderSpeakerEnrollIdle(false);
+        return;
+      }
+      el.textContent = `模型：${info.speakerModel} · 声纹：${info.speakerProfile ? '已录入当前用户' : '未建立（可点击下方“增强识别”）'} · 阈值 ${Number(latestCfg.speakerThreshold) || 0.65}`;
+      el.style.color = info.speakerProfile ? '' : '#ffb340';
+      if (!speakerEnrollmentState.active) renderSpeakerEnrollIdle(!!info.speakerProfile);
+    } catch (_) { el.textContent = '无法读取说话人模型状态'; }
+  }
+  $('resetSpeakerBtn').onclick = async () => {
+    try {
+      const r = await window.dsapi.resetSpeaker();
+      if (r && r.ok) {
+        addLog({ msg: '[说话人] 声纹已清除，下一次有效语音会自动重新录入', level: 'success' });
+        await refreshSpeakerStatus();
+      }
+    } catch (_) {}
+  };
+  function applySpeakerEvent(ev) {
+    if (!ev) return;
+    const el = $('speakerStatus');
+    if (ev.event === 'speaker_enrollment_started') {
+      renderSpeakerEnrollmentStarted(ev);
+      if (el) { el.textContent = '声纹采集进行中：请按提示完整说出每一句，采集期间不会执行任务。'; el.style.color = '#7bbaff'; }
+    } else if (ev.event === 'speaker_enrollment_progress') {
+      renderSpeakerEnrollmentProgress(ev);
+    } else if (ev.event === 'speaker_enrollment_done') {
+      renderSpeakerEnrollmentDone(ev);
+      if (el) { el.textContent = `模型：speaker-embedding.onnx · 声纹已建立（${ev.count} 句 / ${(Number(ev.durationMs || 0) / 1000).toFixed(1)} 秒）· 阈值 ${Number(ev.threshold) || Number(latestCfg.speakerThreshold) || 0.65}`; el.style.color = ''; }
+    } else if (ev.event === 'speaker_enrollment_cancelled') {
+      const keep = !!ev.profileExists;
+      renderSpeakerEnrollIdle(keep);
+      if (el) { el.textContent = keep ? '已取消增强识别，保留原有声纹。' : '已取消增强识别。'; el.style.color = ''; }
+    } else if (ev.event === 'speaker_enrollment_error') {
+      renderSpeakerEnrollIdle(speakerEnrollmentState.hasProfile === true);
+      if (el) { el.textContent = '声纹采集失败：' + (ev.error || 'unknown'); el.style.color = '#ff7a70'; }
+    } else if (ev.event === 'speaker_calibrating' && el) {
+      const seconds = Math.max(0, Number(ev.durationMs) || 0) / 1000;
+      el.textContent = `模型：speaker-embedding.onnx · 声纹校准中（已采集 ${Number(ev.profileCount) || 1} 句 / ${seconds.toFixed(1)} 秒）· 请继续说 2 句正常语音；校准完成前不会因阈值拒绝。`;
+      el.style.color = '#ffb340';
+    } else if (ev.event === 'speaker_enrolled' && el) {
+      const threshold = Number(ev.threshold) || Number(latestCfg.speakerThreshold) || 0.65;
+      el.textContent = `模型：${ev.model || 'speaker-embedding.onnx'} · 声纹：已自动录入当前用户（安静环境采集效果最佳） · 阈值 ${threshold}`;
+      el.style.color = '';
+    } else if (ev.event === 'speaker_profile_error' && el) {
+      el.textContent = '声纹自动录入失败：无法保存说话人声纹文件，请检查用户数据目录写权限。';
+      el.style.color = '#ff7a70';
+    } else if (ev.event === 'speaker_unavailable' && el) {
+      el.textContent = `说话人声纹过滤不可用（${ev.error || 'sherpa-onnx unavailable'}），当前已降级为普通识别。`;
+      el.style.color = '#ffb340';
+    }
+    if (['speaker_ready', 'speaker_enrolled', 'speaker_reset', 'speaker_enrollment_cancelled'].includes(ev.event)) refreshSpeakerStatus();
+  }
+  window.dsapi.onSpeaker(applySpeakerEvent);
 
   // ---------- 服务开关（顶栏启动 / 停止） ----------
   let service = { on: false, phase: 'stopped', message: '服务未启动' };
@@ -757,6 +1645,7 @@
     if (!s) return;
     service = Object.assign({}, service, s);
     if (!service.on) $('stMsg').textContent = stoppedHint();
+    if (!service.on && speakerEnrollmentState.active) renderSpeakerEnrollIdle(speakerEnrollmentState.hasProfile === true);
     renderServiceButton();
     renderStateLabel();
     renderChips();
@@ -777,7 +1666,7 @@
   });
   window.dsapi.onService(applyService);
 
-  const STATE_LABEL = { idle: '待机', resetting: '重置中', planning: '规划中', running: '运行中', done: '待机', stopped: '已停止', error: '出错' };
+  const STATE_LABEL = { idle: '待机', resetting: '重置中', planning: '规划中', running: '运行中', waiting_user: '等待确认', done: '待机', stopped: '已停止', error: '出错' };
   let lastState = '';
   let lastStatus = null;
   let lastVoice = null;
@@ -786,12 +1675,15 @@
   function renderStateLabel() {
     let st = (lastStatus && lastStatus.state) || 'idle';
     let label = STATE_LABEL[st] || st;
+    const listeningOff = !!(service.on && lastVoice && lastVoice.state === 'off' && /监听已关闭/.test(String(lastVoice.message || '')));
     if (!service.on) label = service.phase === 'starting' ? '正在启动服务' : '服务未启动';
+    else if (listeningOff && (st === 'idle' || st === 'done')) label = '待机（监听已关闭）';
     else if (voiceLoading) {
       if (st === 'idle' || st === 'done') label = '等待语音模型加载';
       else if (st === 'running') label += '--等待语音模型加载';
     }
     $('stState').textContent = label;
+    $('stDot').classList.toggle('listening-off', listeningOff && (st === 'idle' || st === 'done'));
   }
   function renderChips() {
     // Agent 芯片
@@ -801,7 +1693,8 @@
     else {
       const st = (lastStatus && lastStatus.state) || 'idle';
       const active = ['planning', 'resetting', 'running'].includes(st);
-      if (active) { ag.classList.add('live'); agt.textContent = st === 'running' ? ('运行中 · 第 ' + ((lastStatus && lastStatus.step) || 0) + ' 步') : (STATE_LABEL[st] || st); }
+      if (st === 'waiting_user') { ag.classList.add('warn'); agt.textContent = '等待确认'; }
+      else if (active) { ag.classList.add('live'); agt.textContent = st === 'running' ? ('运行中 · 第 ' + ((lastStatus && lastStatus.step) || 0) + ' 步') : (STATE_LABEL[st] || st); }
       else if (st === 'error') { ag.classList.add('err'); agt.textContent = '出错'; }
       else { ag.classList.add('ok'); agt.textContent = '就绪'; }
     }
@@ -816,6 +1709,7 @@
       else if (vs === 'speaking') { vc.classList.add('live'); vct.textContent = '聆听中'; }
       else if (vs === 'transcribing') { vc.classList.add('warn'); vct.textContent = '转写中'; }
       else if (vs === 'error') { vc.classList.add('err'); vct.textContent = '不可用'; }
+      else if (vs === 'off' && lastVoice && /监听已关闭/.test(String(lastVoice.message || ''))) { vc.classList.add('warn'); vct.textContent = '监听已关闭'; }
       else { vct.textContent = (lastVoice && lastVoice.message && lastVoice.message.indexOf('无语音') >= 0) ? '未启用' : '已停止'; }
     }
   }
@@ -826,15 +1720,16 @@
     const st = s.state || 'idle';
     const prev = lastState;
     lastState = st;
+    if (pendingUserRequest && st !== 'waiting_user') hideUserPrompt(pendingUserRequest.id);
     $('stDot').className = 'status-dot ' + (st === 'done' ? 'idle' : st);
     renderStateLabel();
     renderChips();
-    $('stStep').textContent = (s.step || 0) + '/' + (s.maxSteps || 0);
+    $('stStep').textContent = (s.step || 0) + '/' + (s.maxSteps || latestCfg.maxSteps || 50);
     const running = st === 'running' || st === 'planning' || st === 'resetting';
     const finalShown = s.finalMessage && !running && service.on;
     $('stMsg').textContent = !service.on ? stoppedHint() : ((finalShown && s.message === s.finalMessage) ? '' : (s.message || ''));
     if (st === 'resetting' && prev !== 'resetting') {
-      buildReqRows(s.maxSteps || 50);
+      buildReqRows(s.maxSteps || latestCfg.maxSteps || 50);
       $('reqMeta').textContent = '准备请求…';
       $('finalReply').style.display = 'none';
       $('finalReply').textContent = '';
@@ -869,14 +1764,37 @@
   }
 
   // ----- request-call table -----
+  function makeReqRow(i) {
+    const tr = document.createElement('tr');
+    tr.id = 'req-' + i;
+    tr.innerHTML = '<td>' + i + '</td><td>—</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
+    return tr;
+  }
   function buildReqRows(n) {
     const body = $('reqBody');
     body.innerHTML = '';
-    for (let i = 1; i <= n; i++) {
-      const tr = document.createElement('tr');
-      tr.id = 'req-' + i;
-      tr.innerHTML = '<td>' + i + '</td><td>—</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
-      body.appendChild(tr);
+    for (let i = 1; i <= n; i++) body.appendChild(makeReqRow(i));
+  }
+  function resizeReqRows(n) {
+    const body = $('reqBody');
+    const existing = new Map(Array.from(body.children)
+      .filter((tr) => /^req-\d+$/.test(tr.id))
+      .map((tr) => [tr.id, tr]));
+    const next = document.createDocumentFragment();
+    for (let i = 1; i <= n; i++) next.appendChild(existing.get('req-' + i) || makeReqRow(i));
+    body.replaceChildren(next);
+  }
+  function syncRequestRowsToConfig(n) {
+    const count = Math.max(1, Math.min(200, Number(n) || 50));
+    const st = (lastStatus && lastStatus.state) || 'idle';
+    const active = ['planning', 'resetting', 'running', 'waiting_user'].includes(st);
+    const body = $('reqBody');
+    // 当前任务仍按启动时的轮数运行；缩小配置时等下一轮任务重置再裁掉旧行，避免运行中的记录消失。
+    if (active && count < body.children.length) return;
+    resizeReqRows(count);
+    if (!active) {
+      if (lastStatus) lastStatus = Object.assign({}, lastStatus, { maxSteps: count });
+      $('stStep').textContent = ((lastStatus && lastStatus.step) || 0) + '/' + count;
     }
   }
   function fmt(v, d) { return (v == null) ? '—' : Number(v).toFixed(d == null ? 3 : d); }
@@ -932,6 +1850,7 @@
     applyCfg(saved);
     addLog({ msg: '[ui] 设置已保存', level: 'info' });
     refreshPerm();
+    refreshSpeakerStatus();
     const btn = $('saveBtn');
     btn.textContent = '已保存';
     btn.classList.add('saved');
@@ -945,6 +1864,7 @@
   $('openListenPerm').onclick = () => window.dsapi.openPermission('listen');
   $('openMicPerm').onclick = () => window.dsapi.requestPermission('mic');
   $('refreshPermBtn').onclick = () => refreshPerm();
+  $('openDeveloperBtn').onclick = () => window.dsapi.openDeveloper();
 
   window.dsapi.onStatus(applyStatus);
   window.dsapi.onLog(addLog);
@@ -954,11 +1874,15 @@
     if (!p) return;
     $('reqMeta').textContent = '规划(无思考) ' + Number(p.latency_s || 0).toFixed(2) + 's';
   });
-  window.dsapi.onInterjection((i) => addLog({ msg: '[插话] ' + i.text + '（第 ' + i.atStep + ' 步插入，累计 ' + i.count + ' 条）', level: 'user' }));
+  window.dsapi.onInterjection((i) => {
+    // 旧版主进程可能把配置目标也误发到这里；界面只显示真正的运行中插话。
+    if (!i || (i.kind && i.kind !== 'interjection') || i.source === 'config') return;
+    addLog({ msg: '[插话] ' + i.text + '（第 ' + i.atStep + ' 步插入，累计 ' + i.count + ' 条）', level: 'user' });
+  });
 
   (async () => {
     applyCfg(await window.dsapi.getConfig());
-    buildReqRows(num('maxSteps') || 50);
+    buildReqRows(latestCfg.maxSteps || 50);
     const rt = await window.dsapi.getRuntime();
     if (rt) {
       if (rt.service) applyService(rt.service);
@@ -971,12 +1895,13 @@
       }
       const note = $('modelsNote');
       if (note && rt.modelsDir) {
-        const rootDir = rt.modelsDir.replace(/[\\/]models[\\/]?$/, '');
+        const rootDir = rt.modelsDir.replace(/[\\/](?:models|DSDiveXModel)[\\/]?$/, '');
         note.textContent = rt.modelsOk
-          ? `独立模型包位置：${rt.modelsDir}（已检测到模型；每次启动服务时自动检测）`
-          : `独立模型包位置：${rt.modelsDir}（未检测到模型：请将 ${rt.modelPackage || 'DSDiveX-models-v0.1.0-macos-arm64.zip'} 解压到 ${rootDir}/，每次启动服务时自动检测）`;
+          ? `模型目录：${rt.modelsDir}（已检测到模型；每次启动服务时自动检测）`
+          : `模型目录：${rt.modelsDir}（未检测到模型：请将 ${rt.modelPackage || 'DSDiveX-models-v0.1.0-macos-arm64.zip'} 解压到程序目录 ${rootDir}，每次启动服务时自动检测）`;
         note.style.color = rt.modelsOk ? '' : '#ffb340';
       }
+      await refreshSpeakerStatus(rt);
     }
     refreshPerm();
   })();

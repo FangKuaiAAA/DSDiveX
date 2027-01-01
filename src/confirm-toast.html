@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DSDiveX 确认</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --text: #f5f5f7;
+    --text-2: rgba(235, 235, 245, .72);
+    --text-3: rgba(235, 235, 245, .5);
+    --accent: #0a84ff;
+    --accent-hover: #2996ff;
+    --danger: #ff6b67;
+    --ease-out: cubic-bezier(.23, 1, .32, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%; margin: 0; overflow: hidden;
+    background: transparent; user-select: none;
+    font: 13px/1.38 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  body { padding: 8px; }
+  .toast {
+    width: 100%; height: 100%; padding: 13px 14px 12px;
+    display: flex; flex-direction: column;
+    border: 1px solid rgba(255, 255, 255, .14);
+    border-radius: 16px;
+    background: #171b24;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .top { display: flex; align-items: center; gap: 10px; flex: none; }
+  .icon {
+    width: 34px; height: 34px; flex: none; border-radius: 9px;
+    display: block; object-fit: contain; pointer-events: none;
+  }
+  .heading { min-width: 0; flex: 1; }
+  .title {
+    font-size: 13.5px; font-weight: 650; letter-spacing: .005em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .detail {
+    margin-top: 2px; color: var(--text-3); font-size: 11.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .prompt {
+    margin: 8px 0 10px; min-height: 34px; color: var(--text-2);
+    font-size: 12.5px; line-height: 1.38;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  }
+  .actions {
+    margin-top: auto; display: grid; grid-template-columns: 1fr 1.16fr 1fr; gap: 8px; flex: none;
+  }
+  button {
+    -webkit-appearance: none; appearance: none; height: 34px; min-width: 0;
+    border: 1px solid rgba(255, 255, 255, .1); border-radius: 10px;
+    background: rgba(255, 255, 255, .065); color: var(--text-2);
+    font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; outline: none;
+    transition: background-color .12s ease, border-color .12s ease, color .12s ease, transform .08s ease;
+  }
+  button:hover, button:focus-visible { background: rgba(255, 255, 255, .11); color: var(--text); }
+  button:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(10, 132, 255, .72); }
+  button:active { transform: scale(.985); background: rgba(255, 255, 255, .15); }
+  .deny { color: #ff8b86; }
+  .allow { border-color: transparent; background: var(--accent); color: #fff; }
+  .allow:hover, .allow:focus-visible { border-color: transparent; background: var(--accent-hover); color: #fff; }
+  .allow:active { background: #0078e8; }
+  @media (prefers-reduced-motion: reduce) {
+    button { transition: background-color .12s ease, color .12s ease; }
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    .toast { background: #141923; border-color: #4a5363; }
+  }
+</style>
+</head>
+<body>
+<section class="toast" id="toast" role="alertdialog" aria-live="assertive" aria-label="DSDiveX 需要确认">
+  <div class="top">
+    <img class="icon" src="../assets/icons/app-icon-512.png" alt="">
+    <div class="heading">
+      <div class="title" id="title">DSDiveX 需要你的确认</div>
+      <div class="detail" id="detail" hidden></div>
+    </div>
+  </div>
+  <div class="prompt" id="prompt"></div>
+  <div class="actions">
+    <button class="deny" id="denyBtn" type="button">拒绝</button>
+    <button id="openBtn" type="button">打开软件</button>
+    <button class="allow" id="allowBtn" type="button">允许</button>
+  </div>
+</section>
+<script>
+  let currentId = '';
+  const toast = document.getElementById('toast');
+  const title = document.getElementById('title');
+  const detail = document.getElementById('detail');
+  const prompt = document.getElementById('prompt');
+  const allowBtn = document.getElementById('allowBtn');
+  const openBtn = document.getElementById('openBtn');
+  const denyBtn = document.getElementById('denyBtn');
+
+  function render(state) {
+    if (!state) return;
+    currentId = String(state.id || '');
+    title.textContent = state.title || 'DSDiveX 需要你的确认';
+    prompt.textContent = state.prompt || '任务正在等待你的决定';
+    detail.textContent = state.detail || '';
+    detail.hidden = !state.detail;
+    allowBtn.disabled = openBtn.disabled = denyBtn.disabled = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => window.confirmToastApi.ready()));
+  }
+  function act(action) {
+    if (!currentId) return;
+    allowBtn.disabled = openBtn.disabled = denyBtn.disabled = true;
+    window.confirmToastApi.action(action, currentId);
+  }
+  toast.addEventListener('click', (event) => {
+    if (event.target.closest('button')) return;
+    act('open');
+  });
+  allowBtn.addEventListener('click', (event) => { event.stopPropagation(); act('approve'); });
+  openBtn.addEventListener('click', (event) => { event.stopPropagation(); act('open'); });
+  denyBtn.addEventListener('click', (event) => { event.stopPropagation(); act('deny'); });
+  window.confirmToastApi.onState(render);
+</script>
+</body>
+</html>

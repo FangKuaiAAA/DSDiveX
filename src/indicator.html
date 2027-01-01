@@ -15,9 +15,11 @@
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   }
   html, body {
-    margin: 0; padding: 0; width: 100%; height: auto; min-height: 100%;
-    background: transparent; overflow: visible; user-select: none; -webkit-user-select: none; pointer-events: none;
+    margin: 0; padding: 0; width: 100%; height: 100%; min-height: 0;
+    background: transparent; overflow: hidden; scrollbar-width: none; -ms-overflow-style: none;
+    user-select: none; -webkit-user-select: none; pointer-events: none;
   }
+  ::-webkit-scrollbar { width: 0; height: 0; display: none; }
   * { box-sizing: border-box; }
 
   /* 极简分离式：圆形 logo + 一条横向长状态栏（状态球/真实波形 + 合并状态 + 步数）+ 用户/模型合并消息气泡 */
@@ -64,6 +66,7 @@
   .dot.done { background: var(--green); box-shadow: 0 0 0 3px rgba(48, 209, 88, .18); }
   .dot.error { background: var(--red); box-shadow: 0 0 0 3px rgba(255, 69, 58, .18); }
   .dot.stopped { background: #8e8e93; }
+  .dot.listening-off { background: var(--orange); box-shadow: 0 0 0 3px rgba(255, 159, 10, .18); }
   .wave { display: none; align-items: center; gap: 2px; height: 16px; }
   .wave i { display: block; width: 2px; height: 4px; border-radius: 1px; background: var(--accent); transition: height .06s linear; }
   .viz.input .dot { display: none; }
@@ -157,7 +160,7 @@
   let lastSizeH = 0;
   let resizeQueued = false;
   let lastStatus = null;
-  let voice = { state: 'listening', loading: true };
+  let voice = { state: 'listening', loading: true, message: '' };
   let levels = [0.12, 0.12, 0.12, 0.12, 0.12]; // 最近 5 帧真实语音电平（0..1）
   let lastUserText = '';
   let bubble = { mode: '', text: '' };
@@ -190,8 +193,9 @@
     const vs = voice.state || 'off';
     const inputting = vs === 'speaking';
     const transcribing = vs === 'transcribing';
+    const listeningOff = vs === 'off' && /监听已关闭/.test(String(voice.message || '')) && !ACTIVE.includes(st) && st !== 'error';
     $('viz').className = 'viz' + ((inputting || transcribing) ? ' input' : '') + (transcribing ? ' transcribing' : '');
-    $('dot').className = 'dot ' + (st === 'done' ? 'idle' : st);
+    $('dot').className = 'dot ' + (listeningOff ? 'listening-off' : (st === 'done' ? 'idle' : st));
 
     let label;
     if (inputting) label = '正在聆听…';
@@ -202,6 +206,7 @@
     else if (st === 'error') label = '出错';
     else if (voice.loading) label = '等待语音模型加载';
     else if (vs === 'error') label = '语音不可用';
+    else if (listeningOff) label = '待机（监听已关闭）';
     else if (vs === 'listening' || vs === 'speaking' || vs === 'transcribing') label = '正在监听';
     else label = '待机';
     $('state').textContent = label;
@@ -242,6 +247,7 @@
   function applyVoice(v) {
     if (!v) return;
     voice.state = v.state || 'off';
+    voice.message = String(v.message || '');
     voice.loading = v.state === 'starting';
     if (v.lastText) {
       lastUserText = String(v.lastText).trim();
