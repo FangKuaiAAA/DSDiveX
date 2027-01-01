@@ -199,19 +199,20 @@ test('tray menu is prewarmed off-screen, waits for paint, and ignores initial bl
   assert.match(main, /trayMenuRevealGuardUntil = Date\.now\(\) \+ 180/);
 });
 
-test('speaker similarity threshold defaults to 0.65 across UI, service and worker', () => {
+test('speaker similarity threshold defaults to 0.45 across UI, service and worker', () => {
   const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
   const main = read('main.js');
   const voice = read('lib/voice.js');
   const worker = read('voice/voice_worker.py');
   const settings = read('src/settings.html');
   const preload = read('preload.js');
-  assert.match(main, /const DEFAULT_SPEAKER_THRESHOLD = 0\.65/);
+  assert.match(main, /const DEFAULT_SPEAKER_THRESHOLD = 0\.45/);
   assert.match(main, /thresholdVersion < 3[\s\S]*0\.58/);
+  assert.match(main, /thresholdVersion < 4[\s\S]*0\.65/);
   assert.match(main, /oldDefaultThreshold[\s\S]*DEFAULT_SPEAKER_THRESHOLD/);
-  assert.match(voice, /speakerOpts\.threshold\) \|\| 0\.65/);
-  assert.match(worker, /def __init__\(self, model_path, profile_path, threshold=0\.65\)/);
-  assert.match(worker, /--speaker-threshold", type=float, default=0\.65/);
+  assert.match(voice, /speakerOpts\.threshold\) \|\| 0\.45/);
+  assert.match(worker, /def __init__\(self, model_path, profile_path, threshold=0\.45\)/);
+  assert.match(worker, /--speaker-threshold", type=float, default=0\.45/);
   assert.match(worker, /def _prepare_audio\(samples\)/);
   assert.match(worker, /self\.prototypes/);
   assert.match(worker, /"version": 3/);
@@ -238,7 +239,7 @@ test('speaker similarity threshold defaults to 0.65 across UI, service and worke
   assert.match(settings, />增强识别</);
   assert.match(settings, /renderSpeakerEnrollmentProgress/);
   assert.match(settings, /\.voiceprint-actions \.btn\[hidden\]\s*\{\s*display:\s*none/);
-  assert.match(settings, /latestCfg\.speakerThreshold\) \|\| 0\.65/);
+  assert.match(settings, /latestCfg\.speakerThreshold\) \|\| 0\.45/);
 });
 
 test('speaker enrollment is logged live and reset clears the worker memory profile', () => {
@@ -488,7 +489,12 @@ test('developer options is a separate page with a yellow warning and advanced co
   assert.match(developer, /最大轮数过大可能延长任务运行时间/);
   assert.match(developer, /id="speakerThreshold"/);
   assert.match(developer, /id="maxSteps"/);
-  assert.match(developer, /默认 0\.65/);
+  assert.match(developer, /默认 0\.45/);
+  assert.match(developer, /id="speakerThresholdRange" min="0\.30" max="0\.95"/);
+  assert.match(developer, /id="speakerThreshold" min="0\.30" max="0\.95"/);
+  assert.match(developer, /v >= 0\.30 && v <= 0\.95/);
+  assert.match(main, /speakerThreshold < 0\.30/);
+  assert.match(main, /Math\.max\(0\.30, Math\.min\(0\.95/);
   assert.match(developer, /默认 50/);
 });
 

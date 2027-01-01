@@ -39,7 +39,7 @@ app.on('second-instance', () => {
 });
 
 const IND = 310;
-const DEFAULT_SPEAKER_THRESHOLD = 0.65;
+const DEFAULT_SPEAKER_THRESHOLD = 0.45;
 // 应用窗口 / 任务栏图标（Windows 用多尺寸 ico，mac/开发态用 png；打包后 exe 本身也写入了同名 ico）
 const APP_ICON = path.join(__dirname, 'assets', 'icons', platform.isWin ? 'app.ico' : 'app-icon-512.png');
 
@@ -76,7 +76,7 @@ const DEFAULT_CFG = {
   speakerFilterEnabled: true,
   speakerThreshold: DEFAULT_SPEAKER_THRESHOLD,
   speakerThresholdUserSet: false,
-  speakerThresholdVersion: 3,
+  speakerThresholdVersion: 4,
   // 语音识别：本地 Qwen3-ASR（macOS=MLX / Windows=Vulkan llama.cpp，默认）；deepseek=云端 DeepSeek ASR（/v1/tools/asr）；none=无语音模式
   asrProvider: platform.localAsrProvider(),
   asrBaseUrl: '',   // 留空沿用 baseUrl（仅云端）
@@ -283,12 +283,13 @@ function loadCfg() {
     const speakerThreshold = Number(cfg.speakerThreshold);
     const thresholdVersionRaw = Number(cfg.speakerThresholdVersion);
     const thresholdVersion = Number.isFinite(thresholdVersionRaw) ? thresholdVersionRaw : 0;
-    const oldDefaultThreshold = thresholdVersion < 3 && Math.abs(speakerThreshold - 0.58) < 0.0001;
-    if (!Number.isFinite(speakerThreshold) || speakerThreshold < 0.45 || speakerThreshold > 0.95 || oldDefaultThreshold) {
+    const oldDefaultThreshold = (thresholdVersion < 3 && Math.abs(speakerThreshold - 0.58) < 0.0001) ||
+      (thresholdVersion < 4 && cfg.speakerThresholdUserSet !== true && Math.abs(speakerThreshold - 0.65) < 0.0001);
+    if (!Number.isFinite(speakerThreshold) || speakerThreshold < 0.30 || speakerThreshold > 0.95 || oldDefaultThreshold) {
       cfg.speakerThreshold = DEFAULT_SPEAKER_THRESHOLD;
       changed = true;
     }
-    if (thresholdVersion !== 3) { cfg.speakerThresholdVersion = 3; changed = true; }
+    if (thresholdVersion !== 4) { cfg.speakerThresholdVersion = 4; changed = true; }
   } catch (_) { cfg = Object.assign({}, DEFAULT_CFG); }
   if (changed) { try { fs.writeFileSync(p, JSON.stringify(cfg, null, 2)); fs.chmodSync(p, 0o600); } catch (_) {} }
 }
@@ -328,7 +329,7 @@ function saveCfg(patch) {
   next.userSaveLocationAction = ['notify', 'ask', 'auto'].includes(next.userSaveLocationAction) ? next.userSaveLocationAction : 'notify';
   next.userSensitiveAction = ['notify', 'ask', 'auto'].includes(next.userSensitiveAction) ? next.userSensitiveAction : 'ask';
   next.userDecisionGateEnabled = true;
-  next.speakerThreshold = Math.max(0.45, Math.min(0.95, Number(next.speakerThreshold) || DEFAULT_SPEAKER_THRESHOLD));
+  next.speakerThreshold = Math.max(0.30, Math.min(0.95, Number(next.speakerThreshold) || DEFAULT_SPEAKER_THRESHOLD));
   next.permsOnboarded = !!next.permsOnboarded;
   next.taskPrompt = normTaskPrompt(next.taskPrompt);
   next.asrProvider = normAsrProvider(next.asrProvider);

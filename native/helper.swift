@@ -556,8 +556,9 @@ func doDrag(_ obj: [String: Any]) -> [String: Any] {
 func doScroll(_ obj: [String: Any]) -> [String: Any] {
     let x = num(obj, "x"), y = num(obj, "y")
     let dir = (obj["dir"] as? String) ?? "down"
-    let count = max(1, Int(num(obj, "count", 3)))
-    let pxPer = num(obj, "px_per_notch", 45)
+    // 禁止超过 5 行的滑动：每格 32px 最多 3 格（约 4.8 行 / 96px）
+    let count = min(3, max(1, Int(num(obj, "count", 3))))
+    let pxPer = min(32.0, max(1.0, num(obj, "px_per_notch", 32))) // 稍减缓单格滚动幅度（45 → 32px）
     moveTo(CGPoint(x: x, y: y))
     usleep(8000)
     let src = CGEventSource(stateID: .hidSystemState)

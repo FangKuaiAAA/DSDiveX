@@ -1186,14 +1186,19 @@ def _mouse_drag(x1, y1, x2, y2, steps=5, ms=40):
     return _send_inputs([_mouse_input(MOUSEEVENTF_LEFTUP)]) == 1
 
 
-def _mouse_scroll(x, y, direction="down", count=3, px_per_notch=45):
+def _mouse_scroll(x, y, direction="down", count=3, px_per_notch=32):
     if not _mouse_move_to(x, y):
         return False
     time.sleep(0.025)
     grabbed = _ensure_vm_input_grab(x, y)
     if grabbed:
         time.sleep(0.055)
-    n = max(1, min(10, int(count or 3)))
+    raw_n = max(1, min(10, int(count or 3)))
+    # 稍减缓滚动幅度：按每格像素比例折算实际滚轮格数（保持 120 整数倍，兼容所有应用）；默认 32/45 ≈ 0.71
+    scale = max(0.3, min(1.0, float(px_per_notch or 32) / 45.0))
+    n = max(1, int(raw_n * scale + 0.5))
+    # 禁止超过 5 行的滑动：每格滚轮约 3 行，最多 1 格（3 行，delta 120）
+    n = min(1, n)
     # one count == one wheel notch (120); direction down => negative delta
     delta = -120 * n if direction != "up" else 120 * n
     return _send_inputs([_mouse_input(MOUSEEVENTF_WHEEL, data=ctypes.c_int(delta).value)]) == 1
@@ -2880,7 +2885,7 @@ def do_drag(obj):
 def do_scroll(obj):
     with _action_lock:
         ok = _mouse_scroll(float(obj.get("x", 0)), float(obj.get("y", 0)), str(obj.get("dir") or "down"),
-                           int(obj.get("count", 3) or 3), float(obj.get("px_per_notch", 45) or 45))
+                           int(obj.get("count", 3) or 3), float(obj.get("px_per_notch", 32) or 32))
     if not ok:
         return {"ok": False, "error": "mouse_input_failed"}
     return {"ok": True, "trusted": True}

@@ -1622,12 +1622,12 @@
       }
       if (info.speakerProfile && info.speakerCalibrating) {
         const seconds = Math.max(0, Number(info.speakerCalibrationMs) || 0) / 1000;
-        el.textContent = `模型：${info.speakerModel} · 声纹校准中（已采集 ${Number(info.speakerProfileCount) || 1} 句 / ${seconds.toFixed(1)} 秒）· 请继续说 2 句正常语音；校准完成前不会因阈值拒绝 · 配置阈值 ${Number(latestCfg.speakerThreshold) || 0.65}`;
+        el.textContent = `模型：${info.speakerModel} · 声纹校准中（已采集 ${Number(info.speakerProfileCount) || 1} 句 / ${seconds.toFixed(1)} 秒）· 请继续说 2 句正常语音；校准完成前不会因阈值拒绝 · 配置阈值 ${Number(latestCfg.speakerThreshold) || 0.45}`;
         el.style.color = '#ffb340';
         if (!speakerEnrollmentState.active) renderSpeakerEnrollIdle(false);
         return;
       }
-      el.textContent = `模型：${info.speakerModel} · 声纹：${info.speakerProfile ? '已录入当前用户' : '未建立（可点击下方“增强识别”）'} · 阈值 ${Number(latestCfg.speakerThreshold) || 0.65}`;
+      el.textContent = `模型：${info.speakerModel} · 声纹：${info.speakerProfile ? '已录入当前用户' : '未建立（可点击下方“增强识别”）'} · 阈值 ${Number(latestCfg.speakerThreshold) || 0.45}`;
       el.style.color = info.speakerProfile ? '' : '#ffb340';
       if (!speakerEnrollmentState.active) renderSpeakerEnrollIdle(!!info.speakerProfile);
     } catch (_) { el.textContent = '无法读取说话人模型状态'; }
@@ -1651,7 +1651,7 @@
       renderSpeakerEnrollmentProgress(ev);
     } else if (ev.event === 'speaker_enrollment_done') {
       renderSpeakerEnrollmentDone(ev);
-      if (el) { el.textContent = `模型：speaker-embedding.onnx · 声纹已建立（${ev.count} 句 / ${(Number(ev.durationMs || 0) / 1000).toFixed(1)} 秒）· 阈值 ${Number(ev.threshold) || Number(latestCfg.speakerThreshold) || 0.65}`; el.style.color = ''; }
+      if (el) { el.textContent = `模型：speaker-embedding.onnx · 声纹已建立（${ev.count} 句 / ${(Number(ev.durationMs || 0) / 1000).toFixed(1)} 秒）· 阈值 ${Number(ev.threshold) || Number(latestCfg.speakerThreshold) || 0.45}`; el.style.color = ''; }
     } else if (ev.event === 'speaker_enrollment_cancelled') {
       const keep = !!ev.profileExists;
       renderSpeakerEnrollIdle(keep);
@@ -1664,7 +1664,7 @@
       el.textContent = `模型：speaker-embedding.onnx · 声纹校准中（已采集 ${Number(ev.profileCount) || 1} 句 / ${seconds.toFixed(1)} 秒）· 请继续说 2 句正常语音；校准完成前不会因阈值拒绝。`;
       el.style.color = '#ffb340';
     } else if (ev.event === 'speaker_enrolled' && el) {
-      const threshold = Number(ev.threshold) || Number(latestCfg.speakerThreshold) || 0.65;
+      const threshold = Number(ev.threshold) || Number(latestCfg.speakerThreshold) || 0.45;
       el.textContent = `模型：${ev.model || 'speaker-embedding.onnx'} · 声纹：已自动录入当前用户（安静环境采集效果最佳） · 阈值 ${threshold}`;
       el.style.color = '';
     } else if (ev.event === 'speaker_profile_error' && el) {

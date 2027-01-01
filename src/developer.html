@@ -199,21 +199,21 @@
     <div class="warning-icon" aria-hidden="true">!</div>
     <div>
       <strong>修改前请确认影响：这些参数会直接作用于语音识别和真实桌面操作</strong>
-      <p>阈值过低时，其他人的声音可能被误识别为指令；阈值过高时，你自己的语音也可能被忽略。最大轮数过大可能延长任务运行时间、增加模型调用消耗，并放大误操作风险。MCP 服务器会启动外部命令或访问网络，只配置可信服务。除非你明确需要调试，否则建议保留默认值：阈值 0.65、最大轮数 50。</p>
+      <p>阈值过低时，其他人的声音可能被误识别为指令；阈值过高时，你自己的语音也可能被忽略。最大轮数过大可能延长任务运行时间、增加模型调用消耗，并放大误操作风险。MCP 服务器会启动外部命令或访问网络，只配置可信服务。除非你明确需要调试，否则建议保留默认值：阈值 0.45、最大轮数 50。</p>
     </div>
     </section>
 
     <section class="card" aria-labelledby="thresholdTitle">
     <div class="card-head">
       <h2 id="thresholdTitle">说话人相似度阈值</h2>
-      <span class="default-badge">默认 0.65</span>
+      <span class="default-badge">默认 0.45</span>
     </div>
     <div class="control-grid">
       <div>
-        <input type="range" id="speakerThresholdRange" min="0.45" max="0.95" step="0.01" aria-label="说话人相似度阈值滑块">
-        <div class="range-scale"><span>0.45 · 更宽松</span><span>0.95 · 更严格</span></div>
+        <input type="range" id="speakerThresholdRange" min="0.30" max="0.95" step="0.01" aria-label="说话人相似度阈值滑块">
+        <div class="range-scale"><span>0.30 · 更宽松</span><span>0.95 · 更严格</span></div>
       </div>
-      <input type="number" id="speakerThreshold" min="0.45" max="0.95" step="0.01" inputmode="decimal" aria-label="说话人相似度阈值">
+      <input type="number" id="speakerThreshold" min="0.30" max="0.95" step="0.01" inputmode="decimal" aria-label="说话人相似度阈值">
     </div>
     <div id="thresholdError" class="field-error" aria-live="polite"></div>
     <div class="field-note">每个语音段都会与当前用户声纹比较余弦相似度。低于阈值的语音不会送入 ASR；<b>数值越高越严格</b>。保存后，正在运行的语音监听会自动重启以应用新阈值。<br><b>请在安静环境下采集声纹：</b>背景人声、音乐、电视声、回声或明显混响会降低声纹相似度，可能导致本人语音被忽略或其他人声误通过。</div>
@@ -278,7 +278,7 @@
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
-  const DEFAULTS = { speakerThreshold: 0.65, maxSteps: 50, settleMs: 100, mcpServers: '{}' };
+  const DEFAULTS = { speakerThreshold: 0.45, maxSteps: 50, settleMs: 100, mcpServers: '{}' };
   const thresholdRange = $('speakerThresholdRange');
   const thresholdNumber = $('speakerThreshold');
   const stepsRange = $('maxStepsRange');
@@ -296,7 +296,7 @@
   }
 
   function thresholdValid(v) {
-    return Number.isFinite(v) && v >= 0.45 && v <= 0.95;
+    return Number.isFinite(v) && v >= 0.30 && v <= 0.95;
   }
   function stepsValid(v) {
     return Number.isInteger(v) && v >= 1 && v <= 200;
@@ -337,7 +337,7 @@
       thresholdNumber.value = Number(thresholdRange.value).toFixed(2);
     } else {
       const value = Number(thresholdNumber.value);
-      if (Number.isFinite(value)) thresholdRange.value = String(Math.max(0.45, Math.min(0.95, value)));
+      if (Number.isFinite(value)) thresholdRange.value = String(Math.max(0.30, Math.min(0.95, value)));
     }
     setRangeFill(thresholdRange);
     markDirty();
@@ -377,7 +377,7 @@
     stepsNumber.setAttribute('aria-invalid', sOk ? 'false' : 'true');
     settleNumber.setAttribute('aria-invalid', dOk ? 'false' : 'true');
     mcpInput.setAttribute('aria-invalid', mcp.ok ? 'false' : 'true');
-    $('thresholdError').textContent = tOk ? '' : '请输入 0.45–0.95 之间的数值，步长为 0.01。';
+    $('thresholdError').textContent = tOk ? '' : '请输入 0.30–0.95 之间的数值，步长为 0.01。';
     $('maxStepsError').textContent = sOk ? '' : '请输入 1–200 之间的整数。';
     $('settleMsError').textContent = dOk ? '' : '请输入 0–1000 之间的整数（毫秒）。';
     $('mcpError').textContent = mcp.ok ? '' : mcp.error;

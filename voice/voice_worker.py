@@ -569,7 +569,7 @@ class SpeakerGate:
     JSON and includes the embedding model signature.
     """
 
-    def __init__(self, model_path, profile_path, threshold=0.65):
+    def __init__(self, model_path, profile_path, threshold=0.45):
         if not model_path or not os.path.isfile(model_path):
             raise RuntimeError("speaker_model_missing")
         import sherpa_onnx
@@ -582,7 +582,7 @@ class SpeakerGate:
         self.model_path = model_path
         self.model_id = "%s:%d" % (os.path.basename(model_path), os.path.getsize(model_path))
         self.profile_path = profile_path
-        self.threshold = max(0.30, min(0.98, float(threshold if threshold is not None else 0.65)))
+        self.threshold = max(0.30, min(0.98, float(threshold if threshold is not None else 0.45)))
         self.embedding = None
         self.prototypes = []
         self.profile_count = 0
@@ -751,9 +751,9 @@ class SpeakerGate:
         # New profiles are based on one short utterance. Use a temporary tolerance
         # while collecting a few more examples, then return to the configured value.
         if self.profile_count < 3:
-            return max(0.42, self.threshold - 0.13)
+            return min(self.threshold, max(0.42, self.threshold - 0.13))
         if self.profile_count < 6:
-            return max(0.45, self.threshold - 0.06)
+            return min(self.threshold, max(0.45, self.threshold - 0.06))
         return self.threshold
 
     def _learn(self, emb, duration_ms=0):
@@ -907,7 +907,7 @@ def main():
                     help="相邻语音段间隔小于该值时合并为同一句话，默认 1400ms")
     ap.add_argument("--speaker-model", default="", help="sherpa-onnx speaker embedding ONNX model")
     ap.add_argument("--speaker-profile", default="", help="persistent current-user speaker profile JSON")
-    ap.add_argument("--speaker-threshold", type=float, default=0.65,
+    ap.add_argument("--speaker-threshold", type=float, default=0.45,
                     help="cosine similarity threshold for accepting the enrolled speaker")
     args = ap.parse_args()
     control = ListeningControl(start_paused=args.start_paused)

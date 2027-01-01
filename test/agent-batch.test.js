@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { Agent } = require('../lib/agent');
+const { Agent, execRules, winRulesBody, parseMouseAction } = require('../lib/agent');
 
 const MOCK_MCP_SERVER = path.join(__dirname, 'fixtures', 'mock-mcp-server.js');
 
@@ -289,6 +289,7 @@ test('stage_done milestones persist in later-round context without becoming tool
   assert.match(text, /已经完成的阶段任务/);
   assert.match(text, /已整理桌面上的文档/);
   assert.match(text, /禁止重新打开、重复操作、撤销/);
+  assert.match(text, /除了用户重复要求外，禁止重复执行上面已经完成的这些操作/);
 });
 
 test('a hud identical to the done reply is deduplicated so only one answer bubble appears', async () => {
@@ -502,3 +503,206 @@ test('virtual machine context stays guest-only and hides host app controls', asy
   assert.doesNotMatch(text, /已安装App列表/);
   assert.doesNotMatch(text, /焦点窗口控件树\(/);
 });
+
+test('dynamic execution text includes today date and current time without polluting static prefix', () => {
+  const { agent } = setup();
+  const out = agent.buildExecText({ imgW: 1024, imgH: 640, contextText: '', lastResult: '无', plan: '' });
+  assert.match(out.dynamicText, /当前日期与时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}（星期[日一二三四五六]）/);
+  assert.doesNotMatch(out.staticText, /当前日期与时间/);
+});
+
+test('part_done DSL marks partial stage completion and does not reject or truncate descriptions longer than 15 chars', async () => {
+  const { agent, step } = setup();
+  agent.running = true; agent.stopFlag = false; agent.runAbort = new AbortController();
+  const shortOut = await step('part_done "已打开设置页"\nkey up');
+  assert.deepEqual(shortOut.stageDone, ['已打开设置页']);
+  assert.equal(shortOut.tools[0].type, 'key');
+  const longText = '已完成桌面所有文件整理并归档完毕';
+  assert.ok(Array.from(longText).length > 15);
+  const longOut = await step(`part_done "${longText}"`);
+  assert.deepEqual(longOut.stageDone, [longText]);
+  assert.equal(longOut.stageDone[0], longText, 'over-15-char description must not be truncated or rejected');
+  assert.match(agent.buildExecText({ imgW: 1024, imgH: 640, contextText: '', lastResult: '', plan: '' }).staticText, /part_done "描述"，用 15 字符以内/);
+});
+
+test('open app auto-enters may_wait with default 2-round expiry and actions expire it immediately', async () => {
+  const calls = [];
+  const queue = [];
+  const helper = {
+    async key(k) { calls.push(k); return { ok: true }; },
+    async waitUi() { return { ok: true, status: 'confirmed', source: 'visual', elapsed_ms: 10 }; },
+    async openApp(name) { calls.push('open:' + name); return { ok: true, name, pid: 42, activated: true, elapsed_ms: 10 }; },
+  };
+  const agent = new Agent({ cfg: {}, helper });
+  agent.captureScreen = async () => ({ desktopDim: [1024, 640], desktopB64: 'shot' });
+  agent.gatherContext = async () => '';
+  agent.running = true; agent.stopFlag = false; agent.runAbort = new AbortController();
+  let stepNo = 0;
+  const run = async () => {
+    const text = queue.shift() ?? '';
+    agent.streamRound = async (rec, payload, { onText }) => { onText(text); return { aborted: false }; };
+    agent.currentStep = stepNo + 1;
+    return agent.executionStep(stepNo++, {});
+  };
+
+  // 1) open app → automatically treated as may_wait without model emitting it
+  queue.push('open Safari');
+  const openStep = await run();
+  assert.equal(openStep.tools[0].type, 'open');
+  assert.equal(openStep.rec.may_wait_out, false, 'model did not explicitly output may_wait');
+  assert.equal(openStep.rec.may_wait_auto, true);
+  assert.equal(openStep.rec.may_wait_ttl, 2);
+
+  // 2) pure waits consume the default 2-round TTL and expire normally
+  queue.push('', '', '');
+  const wait1 = await run();
+  assert.equal(wait1.rec.may_wait_prev, true);
+  assert.equal(wait1.rec.may_wait_ttl, 1);
+  const wait2 = await run();
+  assert.equal(wait2.rec.may_wait_prev, true);
+  assert.equal(wait2.rec.may_wait_ttl, 0);
+  const wait3 = await run();
+  assert.equal(wait3.rec.may_wait_prev, false);
+  assert.equal(wait3.rec.may_wait_ttl, 0);
+
+  // 3) auto wait after open app still expires immediately when model outputs an action
+  agent.maybeWaitTtl = 0;
+  queue.push('open Safari');
+  const openAgain = await run();
+  assert.equal(openAgain.rec.may_wait_ttl, 2);
+  queue.push('key up');
+  const acted = await run();
+  assert.equal(acted.rec.may_wait_ttl, 0);
+  const after = await run();
+  assert.equal(after.rec.may_wait_prev, false);
+});
+
+test('prompt rules are synced and screen-change monitoring is removed from helpers', () => {
+  const macRules = execRules(1024, 640, 100);
+  const winRules = winRulesBody('0.1s');
+  for (const rules of [macRules, winRules]) {
+    assert.match(rules, /part_done "描述"/);
+    assert.match(rules, /15 字符以内/);
+    assert.match(rules, /先认真对比当前截图与上一步截图/);
+    assert.match(rules, /【完成证据必须独立于输入动作】/);
+    assert.match(rules, /而不是输入框里仍显示着刚刚键入的文本/);
+    assert.match(rules, /新建文稿/);
+    assert.match(rules, /新开游戏/);
+    assert.match(rules, /新开对话/);
+    assert.match(rules, /访问网址/);
+    assert.match(rules, /新增邮件/);
+    assert.match(rules, /在文稿中写入新内容/);
+    assert.match(rules, /除了用户重复要求外，禁止重复这些操作/);
+    assert.match(rules, /【完成结果逐项核验】/);
+    assert.match(rules, /把用户目标的每个必需条件拆成清单/);
+    assert.match(rules, /搜索结果出现在结果区/);
+    assert.match(rules, /不能把输入框里残留的待发送文字/);
+    assert.match(rules, /未完成的加载\/进度条/);
+    assert.match(rules, /所有必需条件都有独立、可见的结果证据时立即输出 done/);
+    assert.match(rules, /输入框或输入面板输入内容后必须有确认动作/);
+    assert.match(rules, /若有专用的输入面板/);
+    assert.match(rules, /必须确保输入面板得到确认后消失/);
+    assert.match(rules, /否则视为输入尚未完成/);
+    assert.match(rules, /不能判断任务已完成，也不能直接输出 done/);
+    assert.match(rules, /【不可操作先排查】/);
+    assert.match(rules, /先认真排查它为什么不能操作/);
+    assert.match(rules, /是有前提条件/);
+    assert.match(rules, /还是操作顺序不对/);
+    assert.match(rules, /还是它本来就不可点击/);
+    assert.match(rules, /不要执行任何重试操作/);
+    assert.match(rules, /使用 (?:AX|UIA) 控件操作/);
+    assert.match(rules, /同样必须确认截图中输入面板已经消失/);
+    assert.match(rules, /若用户指令包含数据（如任务时间、参数数值、需要填入的信息）/);
+    assert.match(rules, /专用填入入口并使用该入口填入对应值/);
+    assert.match(rules, /不要把这些数据值填入标题输入框/);
+  }
+  const agentSrc = fs.readFileSync(path.join(__dirname, '../lib/agent.js'), 'utf8');
+  const swift = fs.readFileSync(path.join(__dirname, '../native/helper.swift'), 'utf8');
+  const py = fs.readFileSync(path.join(__dirname, '../native/win/helper.py'), 'utf8');
+  assert.match(agentSrc, /maybeWaitTtl = Math\.max\(this\.maybeWaitTtl \|\| 0, 2\)/);
+  assert.doesNotMatch(agentSrc, /visualSigDiffRatio|visual_sig/);
+  assert.doesNotMatch(swift, /visualSignature|visual_sig/);
+  assert.doesNotMatch(py, /_visual_sig|visual_sig/);
+});
+
+test('repeating may_wait markers or literal 空行 is not treated as a repeated operation or format error', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsd-wait-marker-'));
+  try {
+    let rounds = 0;
+    const agent = new Agent({
+      cfg: { apiKey: 'stub', planEnabled: false, maxSteps: 3, settleMs: 0 },
+      helper: { async waitUi() { return { ok: true, status: 'confirmed', source: 'visual', elapsed_ms: 10 }; } },
+      logDir: dir,
+    });
+    agent.captureScreen = async () => ({ desktopDim: [1024, 640], desktopB64: 'frame', mime: 'image/png' });
+    agent.gatherContext = async () => '';
+    agent.streamRound = async (rec, payload, { onText }) => {
+      rounds++;
+      onText('\n\nmay_wait');
+      return { aborted: false };
+    };
+    await agent.run();
+    assert.equal(rounds, 3);
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, fs.readdirSync(dir).find((f) => f.endsWith('.json'))), 'utf8'));
+    for (const st of saved.steps) {
+      assert.equal(st.repeat_count, 1, 'may_wait marker must not be compared as an operation');
+      assert.equal(st.warning_after, '');
+      assert.doesNotMatch(st.last_result || '', /本轮行动失败/);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const { agent, step } = setup();
+  agent.running = true; agent.stopFlag = false; agent.runAbort = new AbortController();
+  const blank = await step('\n\n空行');
+  assert.equal(blank.kind, 'tools');
+  assert.equal((blank.tools || []).length, 0);
+  assert.deepEqual(blank.errors || [], []);
+  assert.notEqual(blank.kind, 'error');
+});
+
+test('new user messages add the screen-change focus prompt for exactly one following model step', async () => {
+  const { agent, step } = setup();
+  agent._pushUser('打开设置', 'text', 'goal');
+  const first = await step('');
+  assert.match(first.rec.request_text, /【用户发来新消息】重点关注屏幕上的内容变化，用户可能执行了新的操作。/);
+  const second = await step('');
+  assert.doesNotMatch(second.rec.request_text, /重点关注屏幕上的内容变化/);
+  agent._pushUser('先看看日历', 'voice', 'interjection');
+  const third = await step('');
+  assert.match(third.rec.request_text, /【用户发来新消息】重点关注屏幕上的内容变化，用户可能执行了新的操作。/);
+  const fourth = await step('');
+  assert.doesNotMatch(fourth.rec.request_text, /重点关注屏幕上的内容变化/);
+  const other = setup();
+  other.agent._pushUser('配置目标', 'config', 'goal');
+  const cfgStep = await other.step('');
+  assert.doesNotMatch(cfgStep.rec.request_text, /重点关注屏幕上的内容变化/);
+});
+
+test('maybe_done reminder requires item-by-item completion evidence in the next round', () => {
+  const { agent } = setup();
+  const out = agent.buildExecText({ imgW: 1024, imgH: 640, contextText: '', lastResult: '', plan: '', maybeDone: true });
+  assert.match(out.dynamicText, /必须按【完成结果逐项核验】检查/);
+  assert.match(out.dynamicText, /只有当前截图\/实时变化中存在独立于刚才输入动作的结果证据/);
+  assert.match(out.dynamicText, /禁止只凭输入框内容或操作回执判完成/);
+});
+
+test('scroll amplitude is capped at 5 lines in parser and both platform helpers', () => {
+  const geo = { deskW: 1000, deskH: 1000 };
+  for (const line of ['s 500 500 down 10', 's 500 500 up 9', 's 500 500 down']) {
+    const a = parseMouseAction(line, geo).action;
+    assert.ok(a.count >= 1 && a.count <= 3, `count must be capped: ${line} -> ${a.count}`);
+  }
+  assert.equal(parseMouseAction('s 500 500 down 9', geo).action.count, 3);
+  assert.equal(parseMouseAction('s 500 500 down 3', geo).action.count, 3);
+  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+  const macRules = execRules(1024, 640, 100);
+  const winRules = winRulesBody('0.1s');
+  assert.match(macRules, /单次最多 5 行/);
+  assert.match(winRules, /单次最多 5 行/);
+  const swift = read('native/helper.swift');
+  assert.match(swift, /let count = min\(3, max\(1, Int\(num\(obj, "count", 3\)\)\)\)/);
+  assert.match(swift, /let pxPer = min\(32\.0, max\(1\.0, num\(obj, "px_per_notch", 32\)\)\)/);
+  const py = read('native/win/helper.py');
+  assert.match(py, /禁止超过 5 行的滑动/);
+  assert.match(py, /n = min\(1, n\)/);
+});
+

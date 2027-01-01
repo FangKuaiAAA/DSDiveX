@@ -165,7 +165,7 @@ class VoiceTests(unittest.TestCase):
             profile = Path(tmp) / "profile.json"
             with patch.dict(sys.modules, {"sherpa_onnx": fake}):
                 default_gate = worker.SpeakerGate(str(model), str(Path(tmp) / "default-profile.json"))
-                self.assertAlmostEqual(default_gate.threshold, 0.65)
+                self.assertAlmostEqual(default_gate.threshold, 0.45)
                 gate = worker.SpeakerGate(str(model), str(profile), 0.7)
                 positive = np.r_[1.0, np.zeros(63999, dtype=np.float32)]
                 negative = np.r_[-1.0, np.zeros(63999, dtype=np.float32)]
