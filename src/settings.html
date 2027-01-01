@@ -448,6 +448,25 @@
   table.req tr.end td { color: #ffb340; }
   .final { margin-top: 12px; padding: 12px 16px; border-radius: var(--radius-sm); background: rgba(48, 209, 88, .08);
     border: 1px solid rgba(48, 209, 88, .26); color: #a9f0b7; font-weight: 600; font-size: 13.5px; white-space: pre-wrap; word-break: break-word; }
+  .artifact-link {
+    -webkit-appearance: none; appearance: none; width: 100%; margin-top: 10px; padding: 10px 12px;
+    display: flex; align-items: center; gap: 10px; text-align: left; cursor: pointer; font: inherit;
+    border-radius: var(--radius-sm); border: 1px solid rgba(10, 132, 255, .3);
+    background: rgba(10, 132, 255, .085); color: #b9dcff; outline: none;
+    transition: background-color .14s ease, border-color .14s ease, transform .14s var(--ease-out);
+  }
+  .artifact-link[hidden] { display: none; }
+  .artifact-link:hover { background: rgba(10, 132, 255, .15); border-color: rgba(10, 132, 255, .5); }
+  .artifact-link:active { transform: scale(.992); background: rgba(10, 132, 255, .2); }
+  .artifact-link:focus-visible { box-shadow: 0 0 0 3px rgba(10, 132, 255, .24); }
+  .artifact-icon {
+    width: 30px; height: 30px; flex: none; display: grid; place-items: center;
+    border-radius: var(--radius-inner); background: rgba(10, 132, 255, .18); color: #8fc7ff;
+  }
+  .artifact-icon svg { width: 16px; height: 16px; }
+  .artifact-copy { min-width: 0; display: grid; gap: 2px; }
+  .artifact-label { color: var(--text-3); font-size: 10.5px; font-weight: 620; letter-spacing: .02em; }
+  .artifact-name { color: #d8edff; font-size: 12.5px; font-weight: 620; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* 底部保存栏（内容区固定底部） */
   .savebar {
@@ -779,6 +798,10 @@
             </table>
           </div>
           <div id="finalReply" class="final" style="display:none"></div>
+          <button id="artifactLink" class="artifact-link" type="button" hidden>
+            <span class="artifact-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h8v8M13 3 6 10"/><path d="M4 6H3v7h7v-1"/></svg></span>
+            <span class="artifact-copy"><span class="artifact-label">生成的文件 · 点击打开</span><span id="artifactName" class="artifact-name"></span></span>
+          </button>
           <div class="note">实时记录每一步的模型输出、耗时阶段与 token 用量；完整细节保存在 userData/runs 下的 run-*.json。</div>
         </div>
       </section>
@@ -810,13 +833,13 @@
             <div class="about-logo"><img src="../assets/icons/app-icon-512.png" alt="DSDiveX"></div>
             <div class="about-title">DSDiveX</div>
             <div class="about-sub" id="aboutSub">桌面 GUI Agent · 语音下指令</div>
-            <div class="about-ver" id="aboutVer">版本 0.4.1</div>
+            <div class="about-ver" id="aboutVer">版本 0.5.0</div>
           </div>
           <div class="about-divider"></div>
           <dl class="kv about-kv">
             <div><dt>开发者</dt><dd>FangKuaiAAA（bilibili-方x盒）</dd></div>
             <div><dt>平台</dt><dd id="aboutPlatform">—</dd></div>
-            <div><dt>运行栈</dt><dd id="aboutStack">Electron 38 · Python 语音</dd></div>
+            <div><dt>运行栈</dt><dd id="aboutStack">Electron 45 · Python 语音</dd></div>
             <div><dt>开源许可证</dt><dd>GNU GPL v3.0</dd></div>
           </dl>
           <div class="about-foot">个人和 WorkBuddy 完成。</div>
@@ -975,8 +998,8 @@
     if (sub) sub.textContent = PLAT.label + ' 桌面 GUI Agent · 语音下指令';
     if (plat) plat.textContent = PLAT.label + ' · ' + PLAT.archLabel;
     if (stack) stack.textContent = PLAT.isMac
-      ? 'Electron 38 · Swift helper · Python 语音'
-      : (PLAT.isWin ? 'Electron 38 · Python helper（Win32 / UIAutomation）· Python 语音（Vulkan）' : 'Electron 38 · helper · Python 语音');
+      ? 'Electron 45 · Swift helper · Python 语音'
+      : (PLAT.isWin ? 'Electron 45 · Python helper（Win32 / UIAutomation）· Python 语音（Vulkan）' : 'Electron 45 · helper · Python 语音');
     if (PLAT.isWin) {
       const nt = $('asrNote');
       if (nt) nt.textContent = '本地 Qwen3-ASR（Vulkan）：Silero VAD 切句 → llama.cpp（llama-server，Vulkan 后端）加载 Qwen3-ASR-0.6B GGUF + mmproj 转写；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）与热词 prompt 上下文 POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。';
@@ -1671,6 +1694,24 @@
   let lastStatus = null;
   let lastVoice = null;
   let voiceLoading = false; // 语音模型加载中（starting）为 true
+  let latestArtifact = null;
+
+  function setArtifact(artifact) {
+    latestArtifact = artifact && artifact.path ? artifact : null;
+    const link = $('artifactLink');
+    const name = $('artifactName');
+    if (!latestArtifact) {
+      link.hidden = true;
+      link.dataset.path = '';
+      link.title = '';
+      name.textContent = '';
+      return;
+    }
+    name.textContent = latestArtifact.name || String(latestArtifact.path).split(/[\\/]/).pop() || '文件';
+    link.dataset.path = latestArtifact.path;
+    link.title = '点击打开：' + latestArtifact.path;
+    link.hidden = false;
+  }
 
   function renderStateLabel() {
     let st = (lastStatus && lastStatus.state) || 'idle';
@@ -1733,6 +1774,7 @@
       $('reqMeta').textContent = '准备请求…';
       $('finalReply').style.display = 'none';
       $('finalReply').textContent = '';
+      setArtifact(null);
     }
     if (st === 'running') { $('finalReply').style.display = 'none'; }
     if (s.finalMessage && !running) {
@@ -1870,6 +1912,23 @@
   window.dsapi.onLog(addLog);
   window.dsapi.onConfig(applyCfg);
   window.dsapi.onStep(updateReqRow);
+  window.dsapi.onArtifact(setArtifact);
+  $('artifactLink').onclick = async () => {
+    if (!latestArtifact) return;
+    const name = $('artifactName');
+    const original = name.textContent;
+    name.textContent = '正在打开…';
+    try {
+      const result = await window.dsapi.openArtifact(latestArtifact.path);
+      name.textContent = original;
+      if (!result || !result.ok) {
+        addLog({ msg: '[文件] 打开失败：' + String(result && result.error || 'unknown'), level: 'error' });
+      }
+    } catch (e) {
+      name.textContent = original;
+      addLog({ msg: '[文件] 打开失败：' + String(e && e.message || e), level: 'error' });
+    }
+  };
   window.dsapi.onPlan((p) => {
     if (!p) return;
     $('reqMeta').textContent = '规划(无思考) ' + Number(p.latency_s || 0).toFixed(2) + 's';
@@ -1888,6 +1947,7 @@
       if (rt.service) applyService(rt.service);
       applyStatus(rt.status);
       if (rt.voice) applyVoiceEvent(rt.voice);
+      setArtifact(rt.artifact || null);
       if (rt.platform) {
         applyPlatformUi(rt.platform);
         const ver = $('aboutVer');

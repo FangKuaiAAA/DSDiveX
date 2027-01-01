@@ -8,7 +8,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\package_win.ps1
 param(
   [string]$Name = "DSDiveX",
-  [string]$Version = "0.4.1",
+  [string]$Version = "0.5.0",
   [switch]$WithLlamaVulkan = $true,
   [switch]$WithPython = $true,
   [string]$PythonHome = "",

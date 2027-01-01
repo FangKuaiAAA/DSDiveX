@@ -4,6 +4,7 @@
 > + Python 语音 worker（Silero VAD + llama.cpp Vulkan 跑 Qwen3-ASR-0.6B GGUF）。
 > macOS 原版说明见 [`README.md`](README.md)；平台差异与移植细节见 [`docs/WINDOWS-PORT.md`](docs/WINDOWS-PORT.md) §10；
 > helper 协议见 [`docs/helper-protocol.md`](docs/helper-protocol.md)。
+> 当前版本：`0.5.0`（Electron 45）。
 
 ## 快速开始
 
@@ -12,7 +13,7 @@
 py -3 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-win.txt
 
-# 2) Node 依赖（Electron 38）
+# 2) Node 依赖（Electron 45）
 npm install        # 国内可先设 $env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
 
 # 3) 启动（只开设置窗口；点「启动服务」后才加载语音模型与 Agent）

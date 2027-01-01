@@ -303,6 +303,10 @@ test('confirmation toast exposes allow/open/deny actions and brings the main win
   assert.match(main, /confirm-toast:action/);
   assert.match(main, /function bringMainWindowToFront[\s\S]*?moveTop\(\)[\s\S]*?setAlwaysOnTop/);
   assert.match(main, /function handleConfirmToastAction[\s\S]*?action !== 'approve'[\s\S]*?action !== 'deny'/);
+  assert.match(main, /if \(action === 'open'\) \{\s*openPendingAgentRequestInMain\(\);\s*return \{ ok: true \};\s*\}\s*if \(action !== 'approve'/);
+  assert.match(main, /confirmToastShown = presentConfirmToast\(request\)/);
+  assert.match(main, /const showPopup = !confirmToastShown &&/);
+  assert.match(main, /const showPopup = !confirmToastShown[\s\S]*?if \(showPopup\) \{\s*openSettingsWindow\(\)/);
   assert.match(preload, /confirmToastApi/);
   assert.match(preload, /confirm-toast:action/);
   assert.match(html, />拒绝<\/button>[\s\S]*?打开软件[\s\S]*?>允许<\/button>/);
@@ -332,6 +336,15 @@ test('long document generation supports multiline writes and waits for browser n
   assert.match(agent, /cli "PowerShell 命令"/);
   assert.match(agent, /npm <参数>/);
   assert.match(agent, /destructive_cli_command/);
+  const preload = read('preload.js');
+  assert.match(agent, /emit\('artifact'[\s\S]*?kind:\s*'docx'/);
+  assert.match(main, /ipcMain\.handle\('artifact:open'/);
+  assert.match(main, /shell\.openPath\(latestAgentArtifact\.path\)/);
+  assert.match(preload, /openArtifact:/);
+  assert.match(preload, /onArtifact:/);
+  assert.match(settings, /id="artifactLink"/);
+  assert.match(settings, /function setArtifact\(artifact\)/);
+  assert.match(settings, /window\.dsapi\.onArtifact\(setArtifact\)/);
 });
 
 test('authorization has its own drawer, delete is gated, and stage milestones persist', () => {

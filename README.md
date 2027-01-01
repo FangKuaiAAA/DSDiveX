@@ -1,12 +1,12 @@
 <h1 align="center">DSDiveX</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.4.1-blue?style=for-the-badge" alt="version">
+  <img src="https://img.shields.io/badge/version-v0.5.0-blue?style=for-the-badge" alt="version">
   <img src="https://img.shields.io/badge/license-GPL%20v3.0-green?style=for-the-badge" alt="license">
   <img src="https://img.shields.io/badge/macOS-arm64-1f1f1f?style=for-the-badge&logo=apple&logoColor=white" alt="macOS">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-orange?style=for-the-badge" alt="Apple Silicon">
   <img src="https://img.shields.io/badge/Windows-x64-0078D6?style=for-the-badge&logo=windows11&logoColor=white" alt="Windows">
-  <img src="https://img.shields.io/badge/Electron-38-black?style=for-the-badge&logo=electron&logoColor=white" alt="Electron">
+  <img src="https://img.shields.io/badge/Electron-45-black?style=for-the-badge&logo=electron&logoColor=white" alt="Electron">
   <img src="https://img.shields.io/badge/LLM-DeepSeek-blueviolet?style=for-the-badge" alt="DeepSeek">
 </p>
 
@@ -56,12 +56,12 @@
  **利用 DeepSeek 的 LLM 调用关闭思考后响应极快的优势构建。**
 
 ## 现支持macOS与Windows（预览）！！
-- 版本：`0.4.1`
+- 版本：`0.5.0`
 - 平台：
-  - **macOS**：Apple Silicon（arm64），Electron 38 + Swift 原生 helper + Python 语音 worker（MLX）
-  - **Windows**：x64，Electron 38 + Python helper（Win32 / UIAutomation）+ Python 语音 worker（llama.cpp Vulkan）
+  - **macOS**：Apple Silicon（arm64），Electron 45 + Swift 原生 helper + Python 语音 worker（MLX）
+  - **Windows**：x64，Electron 45 + Python helper（Win32 / UIAutomation）+ Python 语音 worker（llama.cpp Vulkan）
   - 两个平台共用同一套 Agent 核心、工具 DSL 与界面；Windows 版说明见 [README.win.md](README.win.md)，技术实现见 §17。
-- 诚实说明：此项目目前刚做出第四个版本，可能部分功能还未完善--我将继续优化速度，改善UI界面，多语言支持………更多的功能，我希望ta有将来的发展前景！
+- 诚实说明：项目目前为 `0.5.0`，部分功能仍在持续完善；后续会继续优化速度、UI、多语言支持与更多工具能力。
 - 欢迎大佬们加入\
 （现在支持键入使用和无语音模式,加了自定义模型API（需要自行写调用参数））
 
@@ -641,7 +641,7 @@ App 为 **ad-hoc 签名**（`com.dsdivex.mac`，带 identifier 的 designated re
 
 ```bash
 cd mac
-npm install                       # 安装 Electron 38.8.6
+npm install                       # 安装 Electron 45.8.3
 
 # 编译原生 helper（改了 native/helper.swift 后必须重编）
 swiftc -O -target arm64-apple-macos13.0 native/helper.swift -o native/helper
@@ -733,7 +733,7 @@ npm start                         # = electron .
 - **抓屏排除**：Windows 上隐藏创建的窗口永远设不上 `WDA_EXCLUDEFROMCAPTURE`，所以光边/标注窗口在 Windows 上 `show: platform.isWin` 创建即显示，并在 `showInactive()` 后再调一次 `platform.applyOverlay()`。
 - **任务栏遮挡**：任务栏 `Shell_TrayWnd` 也是置顶窗口，会在新窗口出现或任务栏刷新时跑到光边之上；`platform.raiseOverlay()` 对可见覆盖层 `moveTop()`，`main.js` 在创建指示窗后立刻提一次，并在服务运行期间每秒守护（`overlayKeeper`），停止服务时清除。
 - **托盘**：单实例锁（`app.requestSingleInstanceLock()`，第二次启动退出并唤起已有窗口）；`createTray()` 幂等；Windows 用彩色 `tray-win.png`；`setAppUserModelId('com.fangkuai.dsdivex')`。
-- 主窗口 / 权限窗图标用 `assets/icons/app.ico`；`package_win.ps1` 用 `scripts/bin/rcedit-x64.exe` 写入 exe 图标与公司名 `FangKuaiAAA`、版本 `0.4.1`。
+- 主窗口 / 权限窗图标用 `assets/icons/app.ico`；`package_win.ps1` 用 `scripts/bin/rcedit-x64.exe` 写入 exe 图标与公司名 `FangKuaiAAA`、版本 `0.5.0`。
 
 ### 17.6 已知限制（Windows）
 
@@ -751,7 +751,7 @@ npm start                         # = electron .
 py -3 -m venv .venv
 .venv\Scripts\python -m pip install -r requirements-win.txt
 
-# 2) Node 依赖（Electron 38）
+# 2) Node 依赖（Electron 45）
 npm install        # 国内可先设 $env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
 
 # 3) llama.cpp Vulkan 运行时 -> native\llama-vulkan\llama-server.exe（约 78MB）
@@ -853,6 +853,32 @@ powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> d
 - **无语音模式（实验性）**：「语音与热词」的识别引擎新增「无语音模式（通过键入使用）（实验性）」。选用后启动服务不加载语音模型、不启动语音进程、不申请麦克风；ASR Key / Base URL 与热词相关输入自动禁用。切回本地或云端引擎并保存后，服务运行中会自动恢复语音监听。
 - **自定义调用参数（实验性）**：「模型与端点」页底部新增文本框，按 JSON 对象填写并附加到每次模型请求体：同名键覆盖默认值，值为 `null` 则移除该默认字段（如 DeepSeek 默认的 `thinking`），`messages` / `stream` / `stream_options` 固定不可改；用于接入其他模型以及填写关闭思考等接入参数。格式错误时保存会提示错误且不保存；执行与规划请求都会带上这些参数。
 - 版本号 **0.4.1**。
+
+---
+
+## 更新日志（0.5.0）
+
+**MCP 与外部工具**
+- 新增无额外 Node 依赖的 MCP 客户端，支持 stdio、Streamable HTTP、`Mcp-Session-Id`、SSE、分页工具发现、工具调用、超时和进程清理。
+- 「开发者选项」新增 MCP 服务器 JSON 配置与校验；Agent 新增 `mcp servers`、`mcp tools <server>`、`mcp call <server> <tool> '{...}'`。
+- MCP 的 `readOnlyHint` 只读工具可直接执行，其他调用遵循敏感操作授权策略。
+- 新增 `cli`、`npm`、`cd` 后台命令工具，以及直接生成标准 Word 文档的 `docx` 工具。
+
+**授权、通知与交互**
+- 确认吐司提供「允许 / 打开软件 / 拒绝」按钮；吐司成功显示后不再自动拉起主窗口，允许或拒绝直接处理授权，只有点击吐司或“打开软件”才打开并置顶主界面。
+- 拒绝删除等受保护操作后立即停止任务，同批次与后续步骤不再继续执行。
+- 生成文件或确认保存位置后，在「请求调用情况」输出区显示“生成的文件 · 点击打开”链接，可直接用系统默认程序打开。
+- 修复授权页两个下拉框串扰、选中项蓝色高亮和跨菜单悬浮残留；手动权限检查窗口不再自动闪退；最大轮数变化会同步调整请求记录行。
+
+**稳定性与语音**
+- 默认 `max_tokens` 提升至 2048（开发者选项最高 8192），支持多行正文与长文档；修复 Word 起始页反复粘贴/复制和浏览器加载前反复换搜索词。
+- 增强识别加入音量、环境人声占比与 SNR 检查；DeepSeek ASR 支持热词 `prompt` 与不支持时的自动降级。
+- 新增连续语音合并、说话人过滤、语音监听暂停/恢复及 Windows 桌面处理优化。
+
+**安全与发行**
+- Electron 升级至 **45.8.3**，修复 `npm audit` 的 Electron / `extract-zip` 高危漏洞并固定批准官方安装脚本；`npm install` 与 `npm audit` 均为 0 漏洞。
+- 模型路径统一到程序目录 `DSDiveXModel`；Inno Setup 安装脚本修复模型来源、可选组件、升级复制及卸载删除确认。
+- 版本号升至 **0.5.0**。
 
 ---
 

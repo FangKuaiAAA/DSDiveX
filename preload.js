@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('dsapi', {
   previewHotwords: (c) => ipcRenderer.invoke('hotwords:preview', c),
   resizeIndicator: (h) => ipcRenderer.send('indicator:resize', h),
   getRuntime: () => ipcRenderer.invoke('runtime:get'),
+  openArtifact: (p) => ipcRenderer.invoke('artifact:open', String(p || '')),
   startRun: () => ipcRenderer.invoke('run:start'),
   getService: () => ipcRenderer.invoke('svc:get'),
   startService: () => ipcRenderer.invoke('svc:start'),
@@ -41,5 +42,6 @@ contextBridge.exposeInMainWorld('dsapi', {
   onUserRequest: (cb) => { const fn = (_e, r) => cb(r); ipcRenderer.on('user-request', fn); return () => ipcRenderer.removeListener('user-request', fn); },
   onUserResolved: (cb) => { const fn = (_e, r) => cb(r); ipcRenderer.on('user-resolved', fn); return () => ipcRenderer.removeListener('user-resolved', fn); },
   onNotice: (cb) => { const fn = (_e, n) => cb(n); ipcRenderer.on('notice', fn); return () => ipcRenderer.removeListener('notice', fn); },
+  onArtifact: (cb) => { const fn = (_e, a) => cb(a); ipcRenderer.on('artifact', fn); return () => ipcRenderer.removeListener('artifact', fn); },
   onShowView: (cb) => { const fn = (_e, v) => cb(v); ipcRenderer.on('show-view', fn); return () => ipcRenderer.removeListener('show-view', fn); },
 });

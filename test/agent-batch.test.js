@@ -393,6 +393,7 @@ test('docx tool creates a complete Word document directly in the real Documents 
     agent.knownFolders.documents = dir;
     agent.running = true; agent.stopFlag = false; agent.currentStep = 1;
     const notices = []; agent.on('notice', (n) => notices.push(n));
+    const artifacts = []; agent.on('artifact', (a) => artifacts.push(a));
     const parsed = agent.parseToolLine(
       'docx "小米公司特点总结.docx" "小米公司特点总结\n\n一、公司概况\n小米公司成立于2010年。\n\n二、核心特点\n高性价比与手机×AIoT生态链。"',
       {},
@@ -413,6 +414,9 @@ test('docx tool creates a complete Word document directly in the real Documents 
     assert.match(agent.withLocationInFinal('任务完成'), /小米公司特点总结\.docx/);
     assert.equal(notices.length, 1);
     assert.match(notices[0].message, /已保存到/);
+    assert.equal(artifacts.length, 1);
+    assert.equal(artifacts[0].path, target);
+    assert.equal(artifacts[0].kind, 'docx');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

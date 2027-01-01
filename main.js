@@ -115,6 +115,7 @@ let cfg = Object.assign({}, DEFAULT_CFG);
 let helper, agent, glow, annotation, voice, tray, bridge = null;
 let settingsWin = null, indicatorWin = null, permWin = null, developerWin = null;
 let pendingAgentUserRequest = null;
+let latestAgentArtifact = null;
 const activeUserNotifications = new Set();
 const activeAgentNotices = new Set();
 let confirmToastWin = null, confirmToastReady = false, confirmToastState = null;
@@ -504,6 +505,32 @@ function broadcast(channel, payload) {
   }
 }
 
+function setLatestAgentArtifact(artifact) {
+  if (!artifact || !artifact.path) {
+    latestAgentArtifact = null;
+    broadcast('artifact', null);
+    return;
+  }
+  const resolved = path.resolve(String(artifact.path));
+  if (!fs.existsSync(resolved)) {
+    latestAgentArtifact = null;
+    broadcast('artifact', null);
+    return;
+  }
+  latestAgentArtifact = {
+    kind: String(artifact.kind || 'file').slice(0, 24),
+    path: resolved,
+    name: String(artifact.name || path.basename(resolved)).slice(0, 240),
+    createdAt: Number(artifact.createdAt) || Date.now(),
+  };
+  broadcast('artifact', latestAgentArtifact);
+}
+
+function sameFsPath(a, b) {
+  const norm = (p) => platform.isWin ? path.resolve(String(p || '')).toLowerCase() : path.resolve(String(p || ''));
+  return norm(a) === norm(b);
+}
+
 function sendSettingsView(view) {
   if (!view || !settingsWin || settingsWin.isDestroyed()) return;
   try { settingsWin.webContents.send('show-view', view); } catch (_) {}
@@ -735,15 +762,19 @@ function presentAgentUserRequest(request, showToast = true) {
   if (manualReturn && showToast && settingsWin && !settingsWin.isDestroyed()) {
     try { settingsWin.minimize(); } catch (_) {}
   }
-  // 吐司被点击时总是打开确认卡片；正常请求则严格按用户选择的渠道发送。
-  const showPopup = !showToast || (!manualReturn && cfg.userNoticePopupEnabled !== false);
+  // 吐司本身已经提供“允许 / 打开软件 / 拒绝”，成功显示后不再自动拉起主窗口。
+  // 只有点击吐司主体或“打开软件”时才打开确认卡片；没有吐司时才走弹窗/系统通知渠道。
+  let confirmToastShown = false;
+  if (showToast && cfg.userNoticeToastEnabled !== false) {
+    clearUserNotifications();
+    confirmToastShown = presentConfirmToast(request);
+    if (!confirmToastShown) presentNativeUserRequestFallback(request);
+  }
+  const showPopup = !confirmToastShown && (!showToast || (!manualReturn && cfg.userNoticePopupEnabled !== false));
   if (showPopup) {
     openSettingsWindow();
     sendUserRequestToSettings(request);
   }
-  if (!showToast || cfg.userNoticeToastEnabled === false) return;
-  clearUserNotifications();
-  if (!presentConfirmToast(request)) presentNativeUserRequestFallback(request);
 }
 
 function openSettingsWindow(view) {
@@ -1210,12 +1241,13 @@ function initAgent() {
     sendUserResolvedToSettings(response);
   });
   agent.on('notice', (notice) => presentAgentNotice(notice));
+  agent.on('artifact', (artifact) => setLatestAgentArtifact(artifact));
   agent.on('interjection', (i) => { if (i && i.kind === 'interjection') broadcast('interjection', i); });
   agent.on('step', (d) => broadcast('step', d));
   agent.on('plan', (d) => broadcast('plan', d));
   agent.on('annotate', (a) => { if (annotation) annotation.add(a); });
   agent.on('hud', (t) => { if (annotation) annotation.hud(t); });
-  agent.on('runStart', () => { if (annotation) annotation.clear(); });
+  agent.on('runStart', () => { setLatestAgentArtifact(null); if (annotation) annotation.clear(); });
   return agent;
 }
 
@@ -1419,6 +1451,7 @@ function setupIpc() {
       },
       running: agent ? agent.running : false,
       interjections: agent ? agent.interjections.slice() : [],
+      artifact: latestAgentArtifact,
       voice: lastVoiceState,
       service: serviceState,
       modelsDir: mc.dir,
@@ -1434,6 +1467,15 @@ function setupIpc() {
       platform: platform.platformInfo(),
       version: app.getVersion(),
     };
+  });
+  ipcMain.handle('artifact:open', async (_e, requestedPath) => {
+    if (!latestAgentArtifact) return { ok: false, error: 'no_artifact' };
+    if (requestedPath && !sameFsPath(requestedPath, latestAgentArtifact.path)) return { ok: false, error: 'artifact_mismatch' };
+    if (!fs.existsSync(latestAgentArtifact.path)) return { ok: false, error: 'file_missing' };
+    try {
+      const error = await shell.openPath(latestAgentArtifact.path);
+      return error ? { ok: false, error } : { ok: true, path: latestAgentArtifact.path };
+    } catch (e) { return { ok: false, error: String(e && e.message || e) }; }
   });
   // 服务开关：主窗口的「启动服务 / 停止服务」按钮
   ipcMain.handle('svc:get', () => serviceState);
