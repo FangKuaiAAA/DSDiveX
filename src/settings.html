@@ -666,7 +666,7 @@
             </label>
           </div>
           <div class="note" id="asrNote">本地 Qwen3-ASR（MLX）：Silero VAD 切句 → MLX 加速转写（qwen3-asr-mlx，约 1.5GB）；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）与热词 `prompt` 上下文 POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。</div>
-          <div class="note" id="modelsNote">模型目录：程序目录/DSDiveXModel（将独立模型包解压到程序目录；启动服务时只检测该文件夹）</div>
+          <div class="note" id="modelsNote">ASR 模型目录：用户“文稿”文件夹/DSDiveXModel（仅放 ASR；VAD 与声纹模型已随 App 内置）</div>
         </div>
         <div class="card">
           <h2>热词上下文</h2>
@@ -1565,7 +1565,7 @@
         return;
       }
       if (!info || !info.speakerModel) {
-        el.textContent = '未检测到说话人嵌入模型（DSDiveXModel/speaker-embedding.onnx）；当前会降级为普通识别。';
+        el.textContent = '未检测到内置的说话人嵌入模型（speaker-embedding.onnx）；当前会降级为普通识别。';
         el.style.color = '#ffb340';
         if (!speakerEnrollmentState.active) renderSpeakerEnrollIdle(false);
         return;
@@ -1974,8 +1974,8 @@
       if (note && rt.modelsDir) {
         const rootDir = rt.modelsDir.replace(/[\\/](?:models|DSDiveXModel)[\\/]?$/, '');
         note.textContent = rt.modelsOk
-          ? `模型目录：${rt.modelsDir}（已检测到模型；每次启动服务时自动检测）`
-          : `模型目录：${rt.modelsDir}（未检测到模型：请将 ${rt.modelPackage || 'DSDiveX-models-v0.1.0-macos-arm64.zip'} 解压到程序目录 ${rootDir}，每次启动服务时自动检测）`;
+          ? `ASR 模型目录：${rt.modelsDir}（已检测到模型；每次启动服务时自动检测）`
+          : `ASR 模型目录：${rt.modelsDir}（未检测到模型：请将 ${rt.modelPackage || 'DSDiveX-models-v0.5.0-macos-arm64.zip'} 解压到文稿文件夹 ${rootDir}，每次启动服务时自动检测）`;
         note.style.color = rt.modelsOk ? '' : '#ffb340';
       }
       await refreshSpeakerStatus(rt);

@@ -648,7 +648,7 @@ test('Windows desktop semantic tools map to native shell actions', { skip: proce
   assert.deepEqual(calls, ['show', 'taskview', 'next', 'prev', 'new', 'close']);
 });
 
-test('all runtime, detection and packaging paths use programDir/DSDiveXModel', () => {
+test('all runtime, detection and packaging paths use Documents/DSDiveXModel', () => {
   const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
   const main = read('main.js');
   const voice = read('lib/voice.js');
@@ -657,15 +657,19 @@ test('all runtime, detection and packaging paths use programDir/DSDiveXModel', (
   const packageModels = read('scripts/package_models_win.ps1');
   const packageWin = read('scripts/package_win.ps1');
   assert.match(main, /MODEL_ROOT_NAME = 'DSDiveXModel'/);
-  assert.match(main, /path\.dirname\(app\.getPath\('exe'\)\)/);
-  assert.match(main, /path\.join\(programDirectory\(\), MODEL_ROOT_NAME\)/);
-  assert.doesNotMatch(main, /app\.getPath\('documents'\)/);
-  assert.match(voice, /DSDiveXModel/);
-  assert.doesNotMatch(voice, /DSD_VOICE_MODELS|DSD_SPEAKER_MODEL/);
+  assert.match(main, /app\.getPath\('documents'\)/);
+  assert.match(main, /path\.join\(documentsDirectory\(\), MODEL_ROOT_NAME\)/);
+  assert.match(main, /function bundledModelsDir/);
+  assert.match(main, /process\.resourcesPath/);
+  assert.match(voice, /bundledModelsDir/);
   assert.match(settings, /DSDiveXModel/);
-  assert.match(getModels, /Join-Path \$Root "DSDiveXModel"/);
+  assert.match(getModels, /GetFolderPath\("MyDocuments"\)/);
   assert.match(packageModels, /\$Top = "DSDiveXModel"/);
-  assert.match(packageWin, /DSDiveX-win-x64\\DSDiveXModel/);
+  assert.doesNotMatch(packageModels, /Copy-Item.*silero_vad/i);
+  const packageMac = read('scripts/package_mac.sh');
+  assert.match(packageMac, /Resources\/DSDiveXModel/);
+  assert.match(packageMac, /silero_vad\.onnx speaker-embedding\.onnx/);
+  assert.match(packageWin, /resources\\DSDiveXModel/);
 });
 
 test('speaker separation dependency and packaging verification are present', () => {

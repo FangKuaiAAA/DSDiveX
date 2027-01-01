@@ -143,8 +143,8 @@ function setServiceState(patch) {
   broadcast('service', serviceState);
 }
 
-// 独立模型包：统一放在“程序目录/DSDiveXModel/”；启动前只检测该位置
-// Windows 布局：DSDiveXModel/qwen3-asr/*.gguf（主模型 + mmproj）与 DSDiveXModel/silero_vad.onnx
+// ASR 模型包：放在用户“文稿/Documents/DSDiveXModel/”（macOS: Qwen3-ASR-0.6B-bf16；Windows: qwen3-asr/*.gguf）
+// 其它小模型（silero_vad.onnx、speaker-embedding.onnx）随 App 打包在 Resources/DSDiveXModel（开发态 mac/models）
 const MODEL_PKG_NAME = platform.modelPackageName();
 const MODEL_ROOT_NAME = 'DSDiveXModel';
 const LOCAL_MODEL_SUBDIR = 'Qwen3-ASR-0.6B-bf16';
@@ -157,17 +157,22 @@ const LOCAL_MODEL_FILES = [
   'Qwen3-ASR-0.6B-bf16/chat_template.json',
   'Qwen3-ASR-0.6B-bf16/vocab.json',
   'Qwen3-ASR-0.6B-bf16/merges.txt',
-  'silero_vad.onnx',
 ];
 const WIN_MODEL_SUBDIRS = ['qwen3-asr', 'Qwen3-ASR-0.6B-GGUF', 'qwen3-asr-gguf', ''];
-function programDirectory() {
-  try { if (app.isPackaged) return path.dirname(app.getPath('exe')); } catch (_) {}
-  return __dirname;
+function documentsDirectory() {
+  try { return app.getPath('documents'); } catch (_) {}
+  return path.join(os.homedir(), 'Documents');
 }
-function localModelExtractDir() { return programDirectory(); }
-function localModelsDir() { return path.join(programDirectory(), MODEL_ROOT_NAME); }
+// ASR 模型放在用户“文稿/Documents/DSDiveXModel”（macOS 与 Windows 相同，不随 App 分发）
+function localModelsDir() { return path.join(documentsDirectory(), MODEL_ROOT_NAME); }
+function localModelExtractDir() { return documentsDirectory(); }
+// 随 App 打包的小模型（VAD + 说话人声纹）：打包后位于 Resources/DSDiveXModel；开发态为 mac/models
+function bundledModelsDir() {
+  if (app.isPackaged && process.resourcesPath) return path.join(process.resourcesPath, MODEL_ROOT_NAME);
+  return path.join(__dirname, 'models');
+}
 function localSpeakerModelPath() {
-  return findSpeakerModel([localModelsDir()]);
+  return findSpeakerModel([bundledModelsDir(), localModelsDir()]);
 }
 // Windows: 在模型目录内定位 Qwen3-ASR GGUF（主模型 + mmproj 音频投影）
 function findWinModels(dir) {
@@ -195,18 +200,21 @@ function checkLocalModels() {
     const missing = [];
     if (!f.main) missing.push('qwen3-asr/Qwen3-ASR-0.6B-*.gguf');
     if (!f.mmproj) missing.push('qwen3-asr/mmproj-*.gguf');
-    try { if (!fs.existsSync(path.join(dir, 'silero_vad.onnx'))) missing.push('silero_vad.onnx'); } catch (_) { missing.push('silero_vad.onnx'); }
-    return { dir, ok: missing.length === 0, missing, kind: 'gguf', main: f.main || '', mmproj: f.mmproj || '', vad: path.join(dir, 'silero_vad.onnx') };
+    const vad = path.join(bundledModelsDir(), 'silero_vad.onnx');
+    try { if (!fs.existsSync(vad)) missing.push('内置 silero_vad.onnx'); } catch (_) { missing.push('内置 silero_vad.onnx'); }
+    return { dir, ok: missing.length === 0, missing, kind: 'gguf', main: f.main || '', mmproj: f.mmproj || '', vad };
   }
   const missing = LOCAL_MODEL_FILES.filter((rel) => { try { return !fs.existsSync(path.join(dir, rel)); } catch (_) { return true; } });
-  return { dir, ok: missing.length === 0, missing, kind: 'mlx' };
+  const vad = path.join(bundledModelsDir(), 'silero_vad.onnx');
+  try { if (!fs.existsSync(vad)) missing.push('内置 silero_vad.onnx'); } catch (_) { missing.push('内置 silero_vad.onnx'); }
+  return { dir, ok: missing.length === 0, missing, kind: 'mlx', vad };
 }
 function modelMissingMessage(mc) {
   const miss = mc && mc.missing && mc.missing.length ? `，缺少：${mc.missing.join('、')}` : '';
   if (platform.isWin) {
-    return `未找到本地语音模型（${mc.dir}）${miss}。请下载独立模型包 ${MODEL_PKG_NAME} 并解压到程序目录 ${localModelExtractDir()}（解压后应得到 DSDiveXModel/qwen3-asr/*.gguf 与 DSDiveXModel/silero_vad.onnx）`;
+    return `未找到本地语音模型（${mc.dir}）${miss}。请下载 ASR 模型包 ${MODEL_PKG_NAME} 并解压到用户文稿文件夹 ${localModelExtractDir()}（解压后应得到 DSDiveXModel/qwen3-asr/*.gguf）`;
   }
-  return `未找到本地语音模型（${mc.dir}）${miss}。请下载独立模型包 ${MODEL_PKG_NAME} 并解压到程序目录 ${localModelExtractDir()}（解压后应得到 DSDiveXModel/Qwen3-ASR-0.6B-bf16 与 DSDiveXModel/silero_vad.onnx）`;
+  return `未找到本地语音模型（${mc.dir}）${miss}。请下载 ASR 模型包 ${MODEL_PKG_NAME} 并解压到用户文稿文件夹 ${localModelExtractDir()}（解压后应得到 DSDiveXModel/Qwen3-ASR-0.6B-bf16）`;
 }
 
 function ensureDock() {
@@ -1696,6 +1704,7 @@ app.whenReady().then(async () => {
   // Voice input: worker starts only after 启动服务; final transcript == user input (goal/interjection)
   voice = new VoiceService({
     modelsDir: localModelsDir(),
+    bundledModelsDir: bundledModelsDir(),
     log: (m, level) => { try { if (agent) agent.log(m, level); else console.log(m); } catch (_) {} },
     onState: (s) => { if (!serviceOn && s.state !== 'off') return; lastVoiceState = s; broadcast('voice', s); },
     onLevel: (v) => { if (serviceOn) broadcast('voiceLevel', v); },

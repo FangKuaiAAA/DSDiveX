@@ -42,7 +42,7 @@ set_or_add CFBundleIconFile "$NAME.icns"
 set_or_add LSApplicationCategoryType "public.app-category.productivity"
 set_or_add NSHumanReadableCopyright "DSDiveX — mouse-only GUI agent experiment"
 set_or_add NSMicrophoneUsageDescription "DSDiveX 需要麦克风用于持续语音监听与语音指令转写。"
-set_or_add NSDocumentsFolderUsageDescription "DSDiveX 从程序目录/DSDiveXModel 读取本地语音模型。"
+set_or_add NSDocumentsFolderUsageDescription "DSDiveX 从用户“文稿/DSDiveXModel”目录读取本地语音模型。"
 set_or_add NSScreenCaptureUsageDescription "DSDiveX 需要截取屏幕画面以定位操作目标，并使用麦克风进行本地语音监听与转写（音频不保存、不上传）。"
 
 # 2.5) compile native helper with min macOS 13.0 so it runs on older systems
@@ -55,17 +55,22 @@ rm -f "$RES/default_app.asar" "$RES/electron.icns"
 cp "$BUILD/DSDiveX.icns" "$RES/$NAME.icns"
 APP_RES="$RES/app"
 mkdir -p "$APP_RES/native"
-cp "$ROOT/package.json" "$ROOT/main.js" "$ROOT/preload.js" "$ROOT/tray-preload.js" "$ROOT/developer-preload.js" "$APP_RES/"
+cp "$ROOT/package.json" "$ROOT/main.js" "$ROOT/preload.js" "$ROOT/tray-preload.js" "$ROOT/developer-preload.js" "$ROOT/confirm-toast-preload.js" "$APP_RES/"
 cp -R "$ROOT/lib" "$ROOT/src" "$ROOT/assets" "$APP_RES/"
 cp -R "$ROOT/voice" "$APP_RES/"
 cp "$ROOT/native/helper" "$ROOT/native/helper.swift" "$APP_RES/native/"
 chmod +x "$APP_RES/native/helper" "$APP/Contents/MacOS/$NAME"
 
-# 模型固定放到程序可执行文件目录：DSDiveX.app/Contents/MacOS/DSDiveXModel
-if [ -d "$ROOT/DSDiveXModel" ]; then
-  rm -rf "$APP/Contents/MacOS/DSDiveXModel"
-  cp -R "$ROOT/DSDiveXModel" "$APP/Contents/MacOS/DSDiveXModel"
-fi
+# 小模型（VAD + 说话人声纹）随 App 打包；ASR 大模型放用户“文稿/DSDiveXModel”，单独提供模型包
+BUNDLED="$APP/Contents/Resources/DSDiveXModel"
+mkdir -p "$BUNDLED"
+for f in silero_vad.onnx speaker-embedding.onnx; do
+  if [ -f "$ROOT/models/$f" ]; then
+    cp -R "$ROOT/models/$f" "$BUNDLED/$f"
+  elif [ "$f" = "silero_vad.onnx" ]; then
+    echo "[models] WARN: missing $ROOT/models/$f (VAD required for voice)" >&2
+  fi
+done
 
 # 3.5) embed Python runtime + venv site-packages into Resources/python (self-contained voice runtime)
 PY_CFG="$ROOT/.venv/pyvenv.cfg"

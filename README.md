@@ -397,8 +397,8 @@ macOS `native/helper.swift` 的 `doCapture()`，Windows 对应 `native/win/helpe
 
 | 模式 | 说明 |
 |---|---|
-| `qwen3mlx`（macOS 默认） | 本地 **Qwen3-ASR-0.6B（MLX）**，`~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16` |
-| `qwen3vulkan`（Windows 默认） | 本地 **Qwen3-ASR-0.6B GGUF**，经 llama.cpp `llama-server.exe`（Vulkan）转写，`%USERPROFILE%\Documents\DSDiveXMODLE\models\qwen3-asr\`（主模型 + `mmproj-*.gguf`）；`silero_vad.onnx` 两边通用 |
+| `qwen3mlx`（macOS 默认） | 本地 **Qwen3-ASR-0.6B（MLX）**，`~/Documents/DSDiveXModel/Qwen3-ASR-0.6B-bf16` |
+| `qwen3vulkan`（Windows 默认） | 本地 **Qwen3-ASR-0.6B GGUF**，经 llama.cpp `llama-server.exe`（Vulkan）转写，`%USERPROFILE%\Documents\DSDiveXModel\qwen3-asr\`（主模型 + `mmproj-*.gguf`）；`silero_vad.onnx` 两边通用 |
 | `deepseek` | 云端 `POST /v1/tools/asr`（multipart `file`，16-bit PCM WAV） |
 | `none` | 无语音模式（键入使用，实验性）：不加载语音模型，直接从主窗口概览页输入框键入指令 |
 
@@ -513,9 +513,8 @@ swiftc -O -target arm64-apple-macos13.0 native/helper.swift -o native/helper
 **安装模型包**：
 
 ```bash
-mkdir -p "$HOME/Documents/DSDiveXMODLE"
-unzip -q DSDiveX-models-v0.1.0-macos-arm64.zip -d "$HOME/Documents/DSDiveXMODLE"
-# 得到 ~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16/ 与 models/silero_vad.onnx
+unzip -q DSDiveX-models-v0.5.0-macos-arm64.zip -d "$HOME/Documents"
+# 得到 ~/Documents/DSDiveXModel/Qwen3-ASR-0.6B-bf16/（仅 ASR 模型；VAD 与声纹模型随 App 内置）
 ```
 
 App 为 **ad-hoc 签名**（`com.dsdivex.mac`，带 identifier 的 designated requirement，保证重打包后 TCC 授权仍有效），未公证，别的机器上首次打开会被 Gatekeeper 拦。
@@ -605,19 +604,18 @@ App 为 **ad-hoc 签名**（`com.dsdivex.mac`，带 identifier 的 designated re
 ### 15.1 准备
 
 1. **一个 DeepSeek API Key**：主 Agent 用它驱动电脑操作。到 [DeepSeek 开放平台](https://platform.deepseek.com/) 申请，填到设置页的 `apiKey`。
-2. **语音模型包**（可选，但默认语音监听需要）：下载 `DSDiveX-models-v0.4.0-macos-arm64.zip`（各版本模型包内容相同），解压到 `~/Documents/DSDiveXMODLE/`：
+2. **语音模型包**（可选，但默认语音监听需要）：下载 `DSDiveX-models-v0.5.0-macos-arm64.zip`，解压到「文稿」文件夹（`~/Documents`）：
 
    ```bash
-   mkdir -p "$HOME/Documents/DSDiveXMODLE"
-   unzip -q DSDiveX-models-v0.4.0-macos-arm64.zip -d "$HOME/Documents/DSDiveXMODLE"
-   # 解压后应有：~/Documents/DSDiveXMODLE/models/Qwen3-ASR-0.6B-bf16/ 与 .../models/silero_vad.onnx
+   unzip -q DSDiveX-models-v0.5.0-macos-arm64.zip -d "$HOME/Documents"
+   # 解压后应有：~/Documents/DSDiveXModel/Qwen3-ASR-0.6B-bf16/（仅 ASR 模型；silero_vad.onnx 与 speaker-embedding.onnx 已随 App 内置）
    ```
 
    > 不想用本地语音？可在设置里把 `asrProvider` 切成 `deepseek`（云端 ASR），或把 `voiceEnabled` 关掉——但那样就没法用语音下指令，只能靠设置页里手动触发。
 
 3. **首次运行的四项系统权限**：屏幕录制、辅助功能、输入监控、麦克风。首次启动会引导授权，缺任一都会弹引导窗。
 
-> **Windows 用户**：在「文档」下放模型包 `DSDiveX-models-v0.1.0-windows-x64.zip`（直接解压到「文档」，得到 `Documents\DSDiveXMODLE\models\qwen3-asr\*.gguf` 与 `models\silero_vad.onnx`，**macOS 模型包不通用**）；不需要四项 TCC 权限，只有麦克风需要系统授权。没有模型也能用：设置页把识别引擎切到「云端 DeepSeek ASR」或「无语音模式（键入）」。
+> **Windows 用户**：在「文档」下放模型包 `DSDiveX-models-v0.5.0-windows-x64.zip`（直接解压到「文档」，得到 `Documents\DSDiveXModel\qwen3-asr\*.gguf` 与 `DSDiveXModel\silero_vad.onnx`，**macOS 模型包不通用**）；不需要四项 TCC 权限，只有麦克风需要系统授权。没有模型也能用：设置页把识别引擎切到「云端 DeepSeek ASR」或「无语音模式（键入）」。
 
 ### 15.2 运行
 
@@ -653,7 +651,7 @@ pip install numpy onnxruntime sounddevice mlx qwen3-asr-mlx
 
 ### 16.2 放模型并启动
 
-把独立模型包解压到 `~/Documents/DSDiveXMODLE/`（见 §15.1 第 2 步），然后：
+把独立模型包解压到 `~/Documents`（得到 `~/Documents/DSDiveXModel/`，见 §15.1 第 2 步），然后：
 
 ```bash
 npm start                         # = electron .
@@ -714,7 +712,7 @@ npm start                         # = electron .
 - 上下文预算：`fit_budget_vk()` 无 tokenizer，按「中文 1 / 其他 0.5 字符 + 8」估算热词 token，同样**先保生成 → 再砍热词 → 最后裁音频尾部**；加载时用 1s 静音探测固定开销（实测 `prompt_overhead≈13`、`audio_tokens_per_sec≈12.5`）。
 - 管道编码：worker 顶部 `sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)`；Node 侧 spawn 时设 `PYTHONIOENCODING=utf-8`、`PYTHONUTF8=1`，`readline` 带 `crlfDelay: Infinity`，避免中文转写乱码。
 - 查找顺序：`platform.llamaServerCandidates()`（`DSD_LLAMA_SERVER` → `native/llama-vulkan/llama-server.exe` → `.../bin/llama-server.exe` → `resources/app/native/llama-vulkan/...`）、`findGgufModelDir()`（`qwen3-asr/` 优先，主模型优先 `Q8_0`，`mmproj-*.gguf` 必选）；缺失时日志与状态给出明确提示。
-- 模型 `qwen3-asr` 目录：`%USERPROFILE%\Documents\DSDiveXMODLE\models\qwen3-asr\Qwen3-ASR-0.6B-Q8_0.gguf`（约 805MB）+ `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf`（约 214MB）+ `models\silero_vad.onnx`（两边通用）。
+- 模型 `qwen3-asr` 目录：`%USERPROFILE%\Documents\DSDiveXModel\qwen3-asr\Qwen3-ASR-0.6B-Q8_0.gguf`（约 805MB）+ `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf`（约 214MB）+ `DSDiveXModel\silero_vad.onnx`（两边通用）。
 - 实测（Windows 本机）：`model_loaded`（~2.9s，`Vulkan0: AMD Radeon(TM) Graphics`）→ 一句 10.5s 音频 `final`（`asr_ms≈2.2s`）；打包版启动日志亦为同一路径。
 
 ### 17.4 提示词与 Agent（Windows）
@@ -769,9 +767,9 @@ powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> d
 ```
 
 - `package_win.ps1` 产物是明文目录：`DSDiveX.exe` + `resources\app\`（含 `native\win\helper.py`、`native\llama-vulkan\`）+ 内嵌 `resources\python\python.exe` 及依赖（numpy / pillow / comtypes / onnxruntime / sounddevice），**目标机器无需安装 Python**；`-WithPython:$false` 可跳过内嵌，`-PythonHome <dir>` 可指定基础 Python，`-OutDir <dir>` 指定输出目录（目录被占用时自动回退到 `<name>-new`）。
-- 模型包 `DSDiveX-models-v0.1.0-windows-x64.zip` 自带顶层 `DSDiveXMODLE\` 目录（`DSDiveXMODLE\models\qwen3-asr\*.gguf`、`silero_vad.onnx`、`README.txt`、`安装说明.txt`），**直接解压到「文档」**即可得到 `%USERPROFILE%\Documents\DSDiveXMODLE\models\...`。
+- 模型包 `DSDiveX-models-v0.5.0-windows-x64.zip` 自带顶层 `DSDiveXModel\` 目录（`DSDiveXModel\qwen3-asr\*.gguf`、`silero_vad.onnx`、`README.txt`、`安装说明.txt`），**直接解压到「文档」**即可得到 `%USERPROFILE%\Documents\DSDiveXModel\...`。
 - 环境变量：`DSD_HELPER` / `DSD_HELPER_PYTHON` / `DSD_VOICE_PYTHON` / `DSD_LLAMA_SERVER` / `DSD_VOICE_MODELS` / `DSD_VOICE_MAX_CONTEXT` / `DSD_VK_SAFE` / `DSD_NO_VOICE`（详见 §13 与 README.win.md）。
-- 配置与日志位于 Electron `userData` 目录（`config.json`、`runs/`）；模型目录固定 `%USERPROFILE%\Documents\DSDiveXMODLE`。
+- 配置与日志位于 Electron `userData` 目录（`config.json`、`runs/`）；模型目录固定为 `%USERPROFILE%\Documents\DSDiveXModel`（macOS 为 `~/Documents/DSDiveXModel`）。
 
 ---
 
@@ -876,7 +874,7 @@ powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> d
 
 **安全与发行**
 - Electron 升级至 **45.8.3**，修复 `npm audit` 的 Electron / `extract-zip` 高危漏洞并固定批准官方安装脚本；`npm install` 与 `npm audit` 均为 0 漏洞。
-- 模型路径统一到程序目录 `DSDiveXModel`；Inno Setup 安装脚本修复模型来源、可选组件、升级复制及卸载删除确认。
+- 模型路径统一到用户「文档」文件夹 `DSDiveXModel`（macOS `~/Documents/DSDiveXModel`、Windows `%USERPROFILE%\Documents\DSDiveXModel`），不随 App/DMG 分发（模型包单独发布，控制在 GitHub 2GiB 资产限制以内）。
 - 版本号升至 **0.5.0**。
 
 ---

@@ -77,7 +77,7 @@ $Res = Join-Path $Out "resources"
 $AppRes = Join-Path $Res "app"
 if (Test-Path $AppRes) { Remove-Item -Recurse -Force $AppRes }
 New-Item -ItemType Directory -Force -Path $AppRes | Out-Null
-foreach ($f in @("package.json", "main.js", "preload.js", "tray-preload.js", "developer-preload.js", "LICENSE")) {
+foreach ($f in @("package.json", "main.js", "preload.js", "tray-preload.js", "developer-preload.js", "confirm-toast-preload.js", "LICENSE")) {
   $src = Join-Path $Root $f
   if (Test-Path $src) { Copy-Item $src $AppRes }
 }
@@ -155,17 +155,22 @@ foreach ($dead in @("resources\default_app.asar", "resources\electron.icns")) {
   if (Test-Path $p) { Remove-Item -Force $p }
 }
 
-# 4) copy program-local models (if present): <program dir>\DSDiveXModel
-$ModelSrc = Join-Path $Root "DSDiveXModel"
-if (Test-Path $ModelSrc) {
-  $ModelDst = Join-Path $Out "DSDiveXModel"
-  Copy-Item -Recurse -Force $ModelSrc $ModelDst
-  Write-Host "[pkg] bundled models -> $ModelDst"
-} else {
-  Write-Warning "DSDiveXModel not found under $Root - packaged app will start without local models"
+# 4) bundle small models (VAD + speaker) into resources\DSDiveXModel; ASR large models stay in Documents\DSDiveXModel
+$ExtraSrc = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "DSDiveXModel"
+if (-not (Test-Path (Join-Path $ExtraSrc "silero_vad.onnx"))) { $ExtraSrc = Join-Path $Root "models" }
+$BundledDir = Join-Path $Res "DSDiveXModel"
+New-Item -ItemType Directory -Force -Path $BundledDir | Out-Null
+foreach ($extra in @("silero_vad.onnx", "speaker-embedding.onnx")) {
+  $extraSrc = Join-Path $ExtraSrc $extra
+  if (Test-Path $extraSrc) {
+    Copy-Item $extraSrc (Join-Path $BundledDir $extra) -Force
+    Write-Host "[pkg] bundled $extra -> $BundledDir"
+  } elseif ($extra -eq "silero_vad.onnx") {
+    throw "missing $extra (run scripts\get_models_win.ps1 or put it in $ExtraSrc)"
+  }
 }
 
 Write-Host "[pkg] done. Run: $exe"
-Write-Host "[pkg] Models (Windows / Vulkan): <program dir>\DSDiveXModel\qwen3-asr\{Qwen3-ASR-0.6B-Q8_0.gguf, mmproj-Qwen3-ASR-0.6B-Q8_0.gguf} + DSDiveXModel\silero_vad.onnx"
-Write-Host "      (run scripts\get_models_win.ps1; models are copied into DSDiveX-win-x64\DSDiveXModel when present)"
+Write-Host "[pkg] ASR models stay in user Documents\DSDiveXModel (qwen3-asr\*.gguf), NOT bundled with the app"
+Write-Host "[pkg] VAD + speaker models are bundled under resources\DSDiveXModel"
 Write-Host "      optional overrides: DSD_HELPER_PYTHON / DSD_VOICE_PYTHON / DSD_LLAMA_SERVER"

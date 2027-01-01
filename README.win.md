@@ -39,8 +39,8 @@ powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1
 powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1 -Proxy http://127.0.0.1:7890
 #   或在 ModelScope 手动下 ggml-org/Qwen3-ASR-0.6B-GGUF 里的
 #   Qwen3-ASR-0.6B-Q8_0.gguf 与 mmproj-Qwen3-ASR-0.6B-Q8_0.gguf，放到：
-#   <程序目录>\DSDiveXModel\qwen3-asr\
-#   silero_vad.onnx 放到 <程序目录>\DSDiveXModel\
+#   <文档>\DSDiveXModel\qwen3-asr\
+#   silero_vad.onnx 放到 <文档>\DSDiveXModel\
 ```
 
 > 注意：macOS 模型包里的 `Qwen3-ASR-0.6B-bf16\`（MLX safetensors）在 Windows 上**不能用**，Vulkan 后端只认 GGUF；
@@ -49,7 +49,7 @@ powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1 -Proxy http:
 目录结构（启动服务时自动检测）：
 
 ```
-<程序目录>\DSDiveXModel\
+<文档>\DSDiveXModel\
 ├─ silero_vad.onnx
 ├─ speaker-embedding.onnx（可选）
 └─ qwen3-asr\
@@ -66,7 +66,7 @@ pip install "sherpa-onnx>=1.12"
 powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1 -WithSpeakerModel
 ```
 
-模型保存为 `<程序目录>\DSDiveXModel\speaker-embedding.onnx`。首次通过 VAD 的有效语音会自动建立当前用户声纹，之后相似度低于阈值的
+模型保存为 `<文档>\DSDiveXModel\speaker-embedding.onnx`。首次通过 VAD 的有效语音会自动建立当前用户声纹，之后相似度低于阈值的
 其他人声不会送入 ASR；在设置页点「清除并重新录入」可重置声纹。没有模型或 `sherpa-onnx` 时会自动降级为普通识别。
 
 连续语音结果会按停顿时间自动合并为同一句话并流式显示拼合文本，避免短暂停顿或背景声把一条指令拆成多条。
@@ -110,7 +110,7 @@ powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1 -WithSpeaker
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\package_win.ps1          # -> dist\DSDiveX-win-x64\DSDiveX.exe
-powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> dist\DSDiveX-models-v0.1.0-windows-x64.zip
+powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> dist\DSDiveX-models-v0.5.0-windows-x64.zip
 ```
 
 打包产物是明文目录（`resources\app\`），并自动内嵌：
@@ -118,23 +118,23 @@ powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> d
   基础 Python 取自仓库 `.venv\pyvenv.cfg` 的 `home`，也可 `-PythonHome <dir>` 指定；`-WithPython:$false` 可跳过（此时运行时需 `DSD_HELPER_PYTHON` / `DSD_VOICE_PYTHON`）。
 - `resources\app\native\llama-vulkan\`（llama-server.exe + Vulkan DLL，约 78MB）与 `native\win\helper.py`。
 
-模型统一从 `<程序目录>\DSDiveXModel\` 读取；打包脚本会在 `DSDiveX-win-x64\DSDiveXModel` 存在时一并复制到程序目录。
+模型统一从用户「文档」文件夹 `<文档>\DSDiveXModel\` 读取（不随程序或安装包分发；模型包单独下载解压到「文档」）。
 
-### 独立模型包安装（`dist\DSDiveX-models-v0.1.0-windows-x64.zip`）
+### 独立模型包安装（`dist\DSDiveX-models-v0.5.0-windows-x64.zip`）
 
 模型包 zip **已自带顶层 `DSDiveXModel\` 文件夹**（`DSDiveXModel\qwen3-asr\*.gguf`、`DSDiveXModel\silero_vad.onnx`、`DSDiveXModel\README.txt` / `安装说明.txt`），
-直接解压到 `DSDiveX.exe` 所在目录：
+直接解压到用户「文档」文件夹：
 
 ```powershell
-# 1) 解压到 DSDiveX.exe 所在目录（得到 <程序目录>\DSDiveXModel\...）
-Expand-Archive -Path .\DSDiveX-models-v0.1.0-windows-x64.zip -DestinationPath "<DSDiveX.exe 所在目录>" -Force
+# 1) 解压到用户「文档」文件夹（得到 文档\DSDiveXModel\...）
+Expand-Archive -Path .\DSDiveX-models-v0.5.0-windows-x64.zip -DestinationPath ([Environment]::GetFolderPath("MyDocuments")) -Force
 # 2) （可选）校验 SHA256，应等于随包的 .zip.sha256
-(Get-FileHash -Algorithm SHA256 .\DSDiveX-models-v0.1.0-windows-x64.zip).Hash.ToLower()
+(Get-FileHash -Algorithm SHA256 .\DSDiveX-models-v0.5.0-windows-x64.zip).Hash.ToLower()
 # 3) 启动 DSDiveX.exe → 点「启动服务」，程序会自动检测并加载语音模型
 ```
 
-- 解压后应正好得到 `<程序目录>\DSDiveXModel\{qwen3-asr\*.gguf, silero_vad.onnx}`。
-- 所有检测路径固定为 `<程序目录>\DSDiveXModel`，不会再读取「文档」或其它 models 目录。
+- 解压后应正好得到 `<文档>\DSDiveXModel\qwen3-asr\*.gguf`（仅 ASR 模型；silero_vad.onnx 与 speaker-embedding.onnx 已随程序内置在 `resources\DSDiveXModel`）。
+- 所有检测路径固定为 `<文档>\DSDiveXModel`（即 `%USERPROFILE%\Documents\DSDiveXModel`）。
 - 没有模型也能启动：设置页「语音识别（ASR）」切到「云端 DeepSeek ASR」或「无语音模式（键入）」即可。
 
 ## 常用环境变量

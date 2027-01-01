@@ -1,8 +1,8 @@
 # Download the Windows local ASR model package contents (Qwen3-ASR-0.6B GGUF + mmproj + Silero VAD).
 # Layout (consumed by lib/voice.js and main.js):
-#   <程序目录>\DSDiveXModel\qwen3-asr\Qwen3-ASR-0.6B-Q8_0.gguf
-#   <程序目录>\DSDiveXModel\qwen3-asr\mmproj-Qwen3-ASR-0.6B-Q8_0.gguf
-#   <程序目录>\DSDiveXModel\silero_vad.onnx
+#   <用户文稿>\DSDiveXModel\qwen3-asr\Qwen3-ASR-0.6B-Q8_0.gguf
+#   <用户文稿>\DSDiveXModel\qwen3-asr\mmproj-Qwen3-ASR-0.6B-Q8_0.gguf
+#   <用户文稿>\DSDiveXModel\silero_vad.onnx
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1 -Endpoint https://huggingface.co -Quant BF16
@@ -20,7 +20,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
-if (-not $Dir) { $Dir = Join-Path $Root "DSDiveXModel" }
+if (-not $Dir) { $Dir = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "DSDiveXModel" }
 if (-not $VadUrl) { $VadUrl = $Endpoint.TrimEnd('/') + "/onnx-community/silero-vad/resolve/main/onnx/model.onnx" }
 if ($WithSpeakerModel -and -not $SpeakerModelUrl) {
   $SpeakerModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
