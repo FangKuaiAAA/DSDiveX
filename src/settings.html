@@ -628,14 +628,14 @@
               <input type="text" id="model" placeholder="deepseek-flash">
             </label>
           </div>
-          <div class="note">请求固定为 POST {Base URL}/chat/completions，关闭思考、流式输出、极短工具 DSL；Key 只保存在本机，不会上传到其他位置。</div>
+          <div class="note">请求走 POST {Base URL}/chat/completions；Key 仅保存在本机。</div>
         </div>
         <div class="card">
           <h2>自定义调用参数 <span class="hint">实验性</span></h2>
           <label class="f">附加到每次模型请求的 JSON 参数（留空不启用）
             <textarea id="customParams" rows="7" spellcheck="false" placeholder='{&#10;  "enable_thinking": false,&#10;  "thinking": null&#10;}' style="min-height:150px;font:12px/1.6 ui-monospace,'SF Mono',Menlo,monospace"></textarea>
           </label>
-          <div class="note" id="customParamsNote">JSON 对象，合并进每次 /chat/completions 请求体：同名键覆盖默认值，值为 null 则移除该字段（例如 DeepSeek 默认的 thinking）；messages / stream 固定不变。用于接入其他模型或填写关闭思考等接入参数。</div>
+          <div class="note" id="customParamsNote">JSON 对象，合并到每次模型请求：同名覆盖，值为 null 删除字段（messages / stream 固定）。</div>
         </div>
       </section>
 
@@ -658,32 +658,32 @@
                 </div>
               </div>
             </label>
-            <label class="f">ASR API Key（仅云端模式，留空沿用上方 DeepSeek API Key）
+            <label class="f">ASR API Key（云端；留空沿用上方 Key）
               <input type="password" id="asrApiKey" placeholder="留空 = 使用上方 API Key" autocomplete="off">
             </label>
-            <label class="f full">ASR Base URL（仅云端模式，留空沿用上方 Base URL）
+            <label class="f full">ASR Base URL（云端；留空沿用上方）
               <input type="text" id="asrBaseUrl" placeholder="https://api.deepseek.com">
             </label>
           </div>
-          <div class="note" id="asrNote">本地 Qwen3-ASR（MLX）：Silero VAD 切句 → MLX 加速转写（qwen3-asr-mlx，约 1.5GB）；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）与热词 `prompt` 上下文 POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。</div>
-          <div class="note" id="modelsNote">ASR 模型目录：用户“文稿”文件夹/DSDiveXModel（仅放 ASR；VAD 与声纹模型已随 App 内置）</div>
+          <div class="note" id="asrNote">本地切句后本机转写；云端仅本机切句并上传音频。</div>
+          <div class="note" id="modelsNote">ASR 模型：文稿/DSDiveXModel（VAD 与声纹已内置）</div>
         </div>
         <div class="card">
           <h2>热词上下文</h2>
           <div class="row">
-            <label class="chk"><input type="checkbox" id="hotwordsEnabled"> 启用热词上下文（本地 Qwen3-ASR / 云端 DeepSeek ASR，上限 180）</label>
+            <label class="chk"><input type="checkbox" id="hotwordsEnabled"> 启用热词上下文（上限 180）</label>
             <label class="chk"><input type="checkbox" id="hotwordsIncludeApps"> 自动加入本机已安装 App 名称</label>
             <button id="previewHotBtn" class="btn ghost small" type="button">刷新热词预览</button>
             <span id="hotwordsStat" class="hint">热词 —/180</span>
           </div>
-          <label class="f" style="margin-top:10px">附加热词（开发者 / 网站 / 系统操作词等，逗号或换行分隔；优先级低于本机 App 与内置词，超出 180 会截断）
+          <label class="f" style="margin-top:10px">附加热词（逗号或换行分隔；超出 180 截断）
             <textarea id="hotwordsExtra" rows="2" placeholder="例如：GitHub, VS Code, React, 飞书, 聚焦搜索"></textarea>
           </label>
           <div id="hotwordsPreview" class="note" style="max-height:96px;overflow:auto;background:var(--bg-inset);border:1px solid var(--stroke);border-radius:var(--radius-sm);padding:8px 10px;margin-top:8px;color:var(--text-2)"></div>
-          <div class="note">本地模式下热词作为 Qwen3-ASR 的 system 上下文传入；云端 DeepSeek ASR 模式下作为 `/v1/tools/asr` 的 `prompt` 上下文提交，用于偏向 GitHub / VS Code / 本机 App 名等专有名词的写法。保存后若引擎或热词设置变化，服务运行中会自动重启语音进程。</div>
+          <div class="note">本地引擎作为 system 上下文；云端 DeepSeek 不支持热词上下文，仅本地引擎可用。</div>
         </div>
         <div class="card">
-          <h2>说话人过滤 <span class="hint">当前用户声纹 · sherpa-onnx</span></h2>
+          <h2>说话人过滤 <span class="hint">声纹</span></h2>
           <div class="row">
             <label class="chk"><input type="checkbox" id="speakerFilterEnabled"> 仅接受当前用户的声音</label>
             <button id="resetSpeakerBtn" class="btn ghost small" type="button">清除声纹</button>
@@ -693,7 +693,7 @@
             <div class="voiceprint-top">
               <div class="voiceprint-copy">
                 <div class="voiceprint-kicker" id="speakerEnrollStep">增强识别</div>
-                <div class="voiceprint-title" id="speakerEnrollTitle">点击增强识别，用三句语音提升识别稳定性</div>
+                <div class="voiceprint-title" id="speakerEnrollTitle">点击增强识别，朗读三句录入声纹</div>
                 <div class="voiceprint-phrase" id="speakerEnrollPhrase" hidden></div>
                 <div class="voiceprint-checks"><span id="vpVolume">音量：待检测</span><span id="vpNoise">环境：待检测</span><span id="vpContent">内容：待核对</span></div>
                 <div class="voiceprint-progress" id="speakerEnrollProgress" aria-label="采集进度">
@@ -707,7 +707,7 @@
               <button class="btn ghost" id="cancelSpeakerEnrollBtn" type="button" hidden>取消采集</button>
             </div>
           </div>
-          <div class="note">轻量方案使用 sherpa-onnx 的说话人嵌入模型逐个校验 VAD 语音段：相似度低于阈值的其他人声不会送入 ASR；阈值属于高级参数，请在“关于 → 开发者选项”中调整。<br><b>声纹采集需在安静环境下进行</b>，否则背景人声、音乐、回声或混响会降低识别准确度。</div>
+          <div class="note">用声纹过滤其他人声；阈值在开发者选项调整，采集时请保持安静。</div>
         </div>
       </section>
 
@@ -715,10 +715,10 @@
       <section class="view" id="view-run">
         <div class="card">
           <h2>任务指令与结束</h2>
-          <label class="f">默认指令（备用默认任务；平时语音输入会作为新的目标或插话）
+          <label class="f">默认指令（语音/键入会作为新目标或插话）
             <textarea id="taskPrompt" rows="3" placeholder="例如：打开备忘录并新建一条笔记；或：把 Safari 窗口移到屏幕右侧。留空则使用通用指令。"></textarea>
           </label>
-          <div class="note">不再自动打开/重置任何内置网页。请先把要操作的界面放到屏幕上，模型按你的指令、截图与默认上下文（App 列表 / 运行中 App / 窗口 / 焦点控件树）操作；每次回复最多 5 个工具，流式逐行立即执行（模型输出完一行就执行一行，不等整段输出；同一工具可重复，同坐标点击仍最多 1 次）；目标达成输出 done 结语，无法继续输出 fail 原因，单步不输出给用户的文字，仅在任务结束时输出一次最终消息。任何操作最多执行 1 次。</div>
+          <div class="note">先把要操作的界面放到屏幕上；模型按指令、截图和上下文操作，每轮最多 5 个工具，完成后输出结论。</div>
         </div>
         <div class="card">
           <h2>运行参数</h2>
@@ -730,19 +730,8 @@
             <label class="f">规划 max_tokens<input type="number" id="planMaxTokens" min="128" max="4096"></label>
             <label class="f">temperature<input type="number" id="temperature" step="0.1" min="0" max="1"></label>
           </div>
-          <label class="chk" style="margin-top:12px"><input type="checkbox" id="planEnabled"> 首次规划调用（额外一次带截图的请求 + 约 0.4s；默认关闭，直接进入执行循环）</label>
-          <div class="note">每步请求 = 固定规则 + 目标与全部插话 + （可选）计划 + 历史操作记录（滑动窗口，默认 24 条，超出舍弃并标注更早条数）+ 当前环境（App 列表 / 运行中 App / 窗口 / 焦点 AX 树）+ 鼠标坐标 + 上次结果 + 带刻度整屏截图；完整日志写入 userData/runs。</div>
-          <details class="adv" id="advBox">
-            <summary>高级选项</summary>
-            <div class="adv-body">
-              <div class="grid" style="grid-template-columns:repeat(2,1fr)">
-                <label class="f">截图延迟（毫秒；每张截图前统一等待）
-                  <input type="number" id="settleMs" min="0" max="1000" step="10">
-                  <span class="hint">推荐值（当前）：100ms（范围 0–1000ms）。调低可能截到界面动画中间帧，调高会增加每步耗时。</span>
-                </label>
-              </div>
-            </div>
-          </details>
+          <label class="chk" style="margin-top:12px"><input type="checkbox" id="planEnabled"> 首次规划（额外一次请求，约 0.4s；默认关闭）</label>
+          <div class="note">每步请求包含固定规则、指令与插话、历史记录、当前环境、鼠标位置与整屏截图。</div>
         </div>
       </section>
 
@@ -780,10 +769,10 @@
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:10px">
             <label class="chk"><input type="checkbox" id="userNoticePopupEnabled"> 主窗口提示/确认卡片</label>
-            <label class="chk"><input type="checkbox" id="userNoticeToastEnabled"> Windows 系统吐司通知</label>
-            <label class="chk"><input type="checkbox" id="userNoticeSoundEnabled"> Windows 吐司提示音</label>
+            <label class="chk" id="noticeToastOption"><input type="checkbox" id="userNoticeToastEnabled"> Windows 系统吐司通知</label>
+            <label class="chk" id="noticeSoundOption"><input type="checkbox" id="userNoticeSoundEnabled"> Windows 吐司提示音</label>
           </div>
-          <div class="note" id="userDecisionNote">通知：执行后告知位置和做了什么；询问授权：可选择同意、取消或自行处理后回到软件继续；自动授权：不提示、不中断。</div>
+          <div class="note" id="userDecisionNote">通知：执行后告知；询问授权：执行前确认；自动授权：不提示、不中断。</div>
         </div>
       </section>
 
@@ -802,7 +791,7 @@
             <span class="artifact-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h8v8M13 3 6 10"/><path d="M4 6H3v7h7v-1"/></svg></span>
             <span class="artifact-copy"><span class="artifact-label">生成的文件 · 点击打开</span><span id="artifactName" class="artifact-name"></span></span>
           </button>
-          <div class="note">实时记录每一步的模型输出、耗时阶段与 token 用量；完整细节保存在 userData/runs 下的 run-*.json。</div>
+          <div class="note">记录每步模型输出、耗时与 token 用量；完整日志在 userData/runs。</div>
         </div>
       </section>
 
@@ -814,7 +803,7 @@
           <div class="perm"><span id="permAxLabel">辅助功能（CGEvent 鼠标/键盘/AX）</span><span><span id="permAx">点“重新检测”查看</span> <button id="openAxPerm" class="btn ghost small" type="button">打开设置</button></span></div>
           <div class="perm"><span id="permListenLabel">输入监控（全局按键/双击 Esc）</span><span><span id="permListen">点“重新检测”查看</span> <button id="openListenPerm" class="btn ghost small" type="button">打开设置</button></span></div>
           <div class="perm"><span>麦克风（语音监听）</span><span><span id="permMic">点“重新检测”查看</span> <button id="openMicPerm" class="btn ghost small" type="button">授权/设置</button></span></div>
-          <div class="note" id="permNote">首次点「启动服务」时会一次性申请以上全部权限，缺失时自动弹出权限检查窗；之后可从菜单栏 DSDiveX 图标 →「权限检查…」重新查看。打包版在系统设置里显示为 DSDiveX（npm start 开发运行时为 Electron）。</div>
+          <div class="note" id="permNote">首次启动服务时申请；之后可从菜单栏/托盘图标 →「权限检查…」重新打开。</div>
         </div>
       </section>
 
@@ -837,12 +826,12 @@
           </div>
           <div class="about-divider"></div>
           <dl class="kv about-kv">
-            <div><dt>开发者</dt><dd>FangKuaiAAA（bilibili-方x盒）</dd></div>
+            <div><dt>开发者</dt><dd>FangKuaiAAA（bilibili-方x盒）、a961282799-crypto、dlam567</dd></div>
             <div><dt>平台</dt><dd id="aboutPlatform">—</dd></div>
             <div><dt>运行栈</dt><dd id="aboutStack">Electron 45 · Python 语音</dd></div>
             <div><dt>开源许可证</dt><dd>GNU GPL v3.0</dd></div>
           </dl>
-          <div class="about-foot">个人和 WorkBuddy 完成。</div>
+          <div class="about-foot">由人类，Workbuddy，Codex等AI-Agent一同完成</div>
         </div>
         <div class="developer-entry">
           <button id="openDeveloperBtn" class="developer-link" type="button">开发者选项 <span aria-hidden="true">→</span></button>
@@ -909,6 +898,7 @@
   // 平台信息：由主进程 runtime:get 注入；默认按 macOS 渲染，Windows 上会自动切换文案
   let PLAT = { isMac: true, isWin: false, label: 'macOS', archLabel: '' };
   let latestCfg = {};
+  let latestRuntime = null;
   const speakerEnrollmentState = { active: false, phrases: [], count: 0, required: 3, durationMs: 0 };
   let pendingUserRequest = null;
   let userResponseBusy = false;
@@ -996,6 +986,10 @@
     const mlxOpt = $('optAsrMlx'), vkOpt = $('optAsrVk');
     if (mlxOpt) mlxOpt.style.display = PLAT.isWin ? 'none' : '';
     if (vkOpt) vkOpt.style.display = PLAT.isWin ? '' : 'none';
+    // Windows 专属的吐司选项不在 macOS 显示（配置值保持不变，仅隐藏界面入口）
+    for (const id of ['noticeToastOption', 'noticeSoundOption']) {
+      const el = $(id); if (el) el.style.display = PLAT.isWin ? '' : 'none';
+    }
     if (typeof syncAsrSelect === 'function') syncAsrSelect();
     const sub = $('aboutSub'), plat = $('aboutPlatform'), stack = $('aboutStack');
     if (sub) sub.textContent = PLAT.label + ' 桌面 GUI Agent · 语音下指令';
@@ -1004,8 +998,6 @@
       ? 'Electron 45 · Swift helper · Python 语音'
       : (PLAT.isWin ? 'Electron 45 · Python helper（Win32 / UIAutomation）· Python 语音（Vulkan）' : 'Electron 45 · helper · Python 语音');
     if (PLAT.isWin) {
-      const nt = $('asrNote');
-      if (nt) nt.textContent = '本地 Qwen3-ASR（Vulkan）：Silero VAD 切句 → llama.cpp（llama-server，Vulkan 后端）加载 Qwen3-ASR-0.6B GGUF + mmproj 转写；云端模式：本地只跑 VAD，每段 16 位 PCM WAV（16k 单声道）与热词 prompt 上下文 POST 到 {Base URL}/v1/tools/asr（≤120s / 8 MiB，按音频时长计费）。';
       const t = $('tipPerms');
       if (t) t.textContent = '首次启动会申请麦克风权限；抓屏、鼠标/键盘模拟与全局按键由内置 Python helper 完成（无需 macOS 辅助功能授权）。';
       const ls = $('permScreenLabel'), la = $('permAxLabel'), ll = $('permListenLabel'), pn = $('permNote');
@@ -1017,7 +1009,7 @@
     const ov = $('ovAsr');
     if (ov) ov.textContent = asrShortLabel($('asrProvider').value);
   }
-  const FIELD_IDS = ['apiKey','baseUrl','model','customParams','asrProvider','asrApiKey','asrBaseUrl','historyLimit','maxTokens','planMaxTokens','temperature','settleMs'];
+  const FIELD_IDS = ['apiKey','baseUrl','model','customParams','asrProvider','asrApiKey','asrBaseUrl','historyLimit','maxTokens','planMaxTokens','temperature'];
 
   // ---------- 自绘 Apple 风格下拉选择器（原生 option 弹层在 Windows 无法做圆角） ----------
   const asrSelect = {
@@ -1213,7 +1205,8 @@
     const provider = $('asrProvider').value;
     const cloud = provider === 'deepseek';
     const local = provider === 'qwen3mlx' || provider === 'qwen3vulkan';
-    const hotwordsSupported = local || cloud;
+    // DeepSeek 云端识别接口不支持热词上下文：仅本地引擎可用
+    const hotwordsSupported = local;
     const none = provider === 'none';
     const setDisabled = (id, disabled, reason) => {
       const el = $(id); if (!el) return;
@@ -1221,9 +1214,10 @@
       el.title = disabled ? reason : '';
       const label = el.closest('label');
       if (label) label.classList.toggle('dimmable-disabled', disabled);
+      if (el.tagName === 'BUTTON') el.classList.toggle('dimmable-disabled', disabled);
     };
     const cloudOnly = '仅云端 DeepSeek ASR 模式使用';
-    const hotwordsReason = '无语音模式下不可用';
+    const hotwordsReason = cloud ? '云端 DeepSeek 不支持热词上下文' : '无语音模式下不可用';
     const voiceOnly = '无语音模式下不可用';
     setDisabled('asrApiKey', !cloud, cloudOnly);
     setDisabled('asrBaseUrl', !cloud, cloudOnly);
@@ -1231,6 +1225,38 @@
     setDisabled('previewHotBtn', !hotwordsSupported, hotwordsReason);
     for (const id of ['speakerFilterEnabled', 'resetSpeakerBtn', 'startSpeakerEnrollBtn', 'cancelSpeakerEnrollBtn']) setDisabled(id, none, voiceOnly);
     for (const id of ['hotwordsPreview', 'hotwordsStat']) { const el = $(id); if (el) el.classList.toggle('dimmable-disabled', !hotwordsSupported); }
+  }
+  // 根据当前下拉选中的识别引擎即时刷新下方模型说明/警告（不必重启或保存）
+  function renderModelNotes() {
+    const provider = $('asrProvider').value;
+    const note = $('asrNote');
+    if (note) {
+      note.textContent = provider === 'deepseek'
+        ? '云端 DeepSeek ASR：仅本机 VAD 切句，音频上传到接口转写；需填写 ASR 或 DeepSeek API Key。'
+        : (provider === 'none'
+          ? '无语音模式：不加载语音模型，直接在主窗口输入框键入指令。'
+          : (provider === 'qwen3vulkan'
+            ? '本地 Qwen3-ASR（Vulkan）：Silero VAD 切句后在本机转写，音频不上传。'
+            : '本地 Qwen3-ASR（MLX）：Silero VAD 切句后在本机转写，音频不上传。'));
+    }
+    const mn = $('modelsNote');
+    if (!mn) return;
+    const rt = latestRuntime || {};
+    const dir = rt.modelsDir || '用户文稿/DSDiveXModel';
+    if (provider === 'deepseek') {
+      mn.textContent = `ASR 模型目录：${dir}（当前云端识别，无需本地 ASR；VAD 与声纹已内置）`;
+      mn.style.color = '';
+    } else if (provider === 'none') {
+      mn.textContent = `ASR 模型目录：${dir}（无语音模式不检测）`;
+      mn.style.color = '';
+    } else if (rt.modelsOk) {
+      mn.textContent = `ASR 模型目录：${dir}（已检测到 ASR 模型；VAD 与声纹已内置）`;
+      mn.style.color = '';
+    } else {
+      const rootDir = dir.replace(/[\\/](?:models|DSDiveXModel)[\\/]?$/, '');
+      mn.textContent = `未检测到 ASR 模型：请把 ${rt.modelPackage || 'DSDiveX-models-v0.5.0-macos-arm64.zip'} 解压到 ${rootDir}（得到 DSDiveXModel/Qwen3-ASR-0.6B-bf16）`;
+      mn.style.color = '#ffb340';
+    }
   }
   const USER_DECISION_FIELDS = [
     'userSaveLocationAction', 'userSensitiveAction',
@@ -1334,7 +1360,7 @@
       userNoticeToastEnabled: $('userNoticeToastEnabled').checked,
       userNoticeSoundEnabled: $('userNoticeSoundEnabled').checked,
       taskPrompt: $('taskPrompt').value.trim(),
-      historyLimit: num('historyLimit'), settleMs: num('settleMs'),
+      historyLimit: num('historyLimit'),
       maxTokens: num('maxTokens'), planMaxTokens: num('planMaxTokens'), temperature: num('temperature'),
       planEnabled: $('planEnabled').checked,
     };
@@ -1350,10 +1376,23 @@
   let hotPreviewTimer = null;
   async function refreshHotwordsPreview() {
     const provider = $('asrProvider').value;
+    const ovHot = $('ovHot');
+    if (provider === 'deepseek') {
+      $('hotwordsStat').textContent = '云端 DeepSeek · 不支持热词';
+      $('hotwordsPreview').textContent = '（DeepSeek 云端接口不支持热词上下文，切换本地引擎后生效）';
+      if (ovHot) ovHot.textContent = '云端不支持';
+      return;
+    }
     if (provider === 'none') {
       $('hotwordsStat').textContent = '无语音模式 · 热词不生效';
       $('hotwordsPreview').textContent = '（无语音模式不加载语音识别，热词不会生效）';
+      if (ovHot) ovHot.textContent = '无语音模式不生效';
       return;
+    }
+    if (ovHot) {
+      ovHot.textContent = latestCfg.hotwordsEnabled === false
+        ? '关闭'
+        : ('开启 · 上限 180' + (latestCfg.hotwordsIncludeApps === false ? '' : '（含本机 App 名）'));
     }
     const patch = {
       hotwordsEnabled: $('hotwordsEnabled').checked,
@@ -1377,7 +1416,18 @@
   $('hotwordsIncludeApps').onchange = refreshHotwordsPreview;
   $('hotwordsExtra').oninput = scheduleHotPreview;
   $('previewHotBtn').onclick = refreshHotwordsPreview;
-  $('asrProvider').onchange = () => { renderAsrMode(); refreshHotwordsPreview(); refreshSpeakerStatus(); };
+  async function refreshModelStatus() {
+    try {
+      const rt = await window.dsapi.getRuntime();
+      if (rt) {
+        latestRuntime = Object.assign({}, latestRuntime || {}, rt);
+        renderModelNotes();
+        return;
+      }
+    } catch (_) {}
+    renderModelNotes();
+  }
+  $('asrProvider').onchange = () => { renderAsrMode(); renderModelNotes(); refreshModelStatus(); refreshHotwordsPreview(); refreshSpeakerStatus(); };
 
   function setVoiceprintProgress(count, current) {
     $('speakerEnrollProgress').querySelectorAll('span').forEach((dot, index) => {
@@ -1909,6 +1959,7 @@
     applyCfg(saved);
     addLog({ msg: '[ui] 设置已保存', level: 'info' });
     refreshPerm();
+    renderModelNotes();
     refreshSpeakerStatus();
     const btn = $('saveBtn');
     btn.textContent = '已保存';
@@ -1961,6 +2012,7 @@
     buildReqRows(latestCfg.maxSteps || 50);
     const rt = await window.dsapi.getRuntime();
     if (rt) {
+      latestRuntime = rt;
       if (rt.service) applyService(rt.service);
       applyStatus(rt.status);
       if (rt.voice) applyVoiceEvent(rt.voice);
@@ -1970,20 +2022,7 @@
         const ver = $('aboutVer');
         if (ver && rt.version) ver.textContent = '版本 ' + rt.version;
       }
-      const note = $('modelsNote');
-      if (note && rt.modelsDir) {
-        const rootDir = rt.modelsDir.replace(/[\\/](?:models|DSDiveXModel)[\\/]?$/, '');
-        if (rt.modelsOk) {
-          note.textContent = `ASR 模型目录：${rt.modelsDir}（已检测到 ASR 模型；VAD 与声纹模型已随 App 内置）`;
-          note.style.color = '';
-        } else if (rt.cloudAsr) {
-          note.textContent = `ASR 模型目录：${rt.modelsDir}（未检测到本地 ASR 模型；当前使用云端识别，不影响使用；切句/人声识别/声纹使用 App 内置模型）`;
-          note.style.color = '';
-        } else {
-          note.textContent = `ASR 模型目录：${rt.modelsDir}（未检测到 ASR 模型：请将 ${rt.modelPackage || 'DSDiveX-models-v0.5.0-macos-arm64.zip'} 解压到文稿文件夹 ${rootDir}，每次启动服务时自动检测）`;
-          note.style.color = '#ffb340';
-        }
-      }
+      renderModelNotes();
       await refreshSpeakerStatus(rt);
     }
     refreshPerm();

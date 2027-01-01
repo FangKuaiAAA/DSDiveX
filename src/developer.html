@@ -235,6 +235,22 @@
     <div class="field-note">每轮最多执行一次模型请求和一批界面操作。轮数越大，完成复杂任务的机会越高，但耗时、费用与累计误操作风险也越高。修改将在<b>下一次任务</b>开始时生效。</div>
     </section>
 
+    <section class="card" aria-labelledby="settleTitle">
+    <div class="card-head">
+      <h2 id="settleTitle">截图延迟</h2>
+      <span class="default-badge">默认 100 ms</span>
+    </div>
+    <div class="control-grid">
+      <div>
+        <input type="range" id="settleMsRange" min="0" max="1000" step="10" aria-label="截图延迟滑块">
+        <div class="range-scale"><span>0 ms · 最快</span><span>1000 ms · 最稳</span></div>
+      </div>
+      <input type="number" id="settleMs" min="0" max="1000" step="10" inputmode="numeric" aria-label="截图延迟（毫秒）">
+    </div>
+    <div id="settleMsError" class="field-error" aria-live="polite"></div>
+    <div class="field-note">每张截图前统一等待的时长。调低可能截到界面动画中间帧，调高会增加每步耗时；保存后下一次截图生效。</div>
+    </section>
+
     <section class="card" aria-labelledby="mcpTitle">
     <div class="card-head">
       <h2 id="mcpTitle">MCP 服务器</h2>
@@ -262,18 +278,20 @@
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
-  const DEFAULTS = { speakerThreshold: 0.65, maxSteps: 50, mcpServers: '{}' };
+  const DEFAULTS = { speakerThreshold: 0.65, maxSteps: 50, settleMs: 100, mcpServers: '{}' };
   const thresholdRange = $('speakerThresholdRange');
   const thresholdNumber = $('speakerThreshold');
   const stepsRange = $('maxStepsRange');
   const stepsNumber = $('maxSteps');
+  const settleRange = $('settleMsRange');
+  const settleNumber = $('settleMs');
   const mcpInput = $('mcpServers');
   let saved = Object.assign({}, DEFAULTS);
   let dirty = false;
   let saveTimer = null;
 
   // Wheel over a number field should scroll the page, never silently change a safety-sensitive value.
-  for (const input of [thresholdNumber, stepsNumber]) {
+  for (const input of [thresholdNumber, stepsNumber, settleNumber]) {
     input.addEventListener('wheel', () => input.blur(), { passive: true });
   }
 
@@ -282,6 +300,9 @@
   }
   function stepsValid(v) {
     return Number.isInteger(v) && v >= 1 && v <= 200;
+  }
+  function settleValid(v) {
+    return Number.isInteger(v) && v >= 0 && v <= 1000;
   }
   function parseMcpConfig(text) {
     const source = String(text == null ? '' : text).trim() || '{}';
@@ -333,40 +354,59 @@
     markDirty();
     validate();
   }
+  function syncSettle(source) {
+    if (source === 'range') {
+      settleNumber.value = String(Math.round(Number(settleRange.value)));
+    } else {
+      const value = Number(settleNumber.value);
+      if (Number.isFinite(value)) settleRange.value = String(Math.max(0, Math.min(1000, Math.round(value / 10) * 10)));
+    }
+    setRangeFill(settleRange);
+    markDirty();
+    validate();
+  }
   function validate() {
     const threshold = Number(thresholdNumber.value);
     const steps = Number(stepsNumber.value);
+    const settle = Number(settleNumber.value);
     const mcp = parseMcpConfig(mcpInput.value);
     const tOk = thresholdValid(threshold);
     const sOk = stepsValid(steps);
+    const dOk = settleValid(settle);
     thresholdNumber.setAttribute('aria-invalid', tOk ? 'false' : 'true');
     stepsNumber.setAttribute('aria-invalid', sOk ? 'false' : 'true');
+    settleNumber.setAttribute('aria-invalid', dOk ? 'false' : 'true');
     mcpInput.setAttribute('aria-invalid', mcp.ok ? 'false' : 'true');
     $('thresholdError').textContent = tOk ? '' : '请输入 0.45–0.95 之间的数值，步长为 0.01。';
     $('maxStepsError').textContent = sOk ? '' : '请输入 1–200 之间的整数。';
+    $('settleMsError').textContent = dOk ? '' : '请输入 0–1000 之间的整数（毫秒）。';
     $('mcpError').textContent = mcp.ok ? '' : mcp.error;
-    $('saveBtn').disabled = !tOk || !sOk || !mcp.ok;
-    return { ok: tOk && sOk && mcp.ok, threshold, steps, mcp };
+    $('saveBtn').disabled = !tOk || !sOk || !dOk || !mcp.ok;
+    return { ok: tOk && sOk && dOk && mcp.ok, threshold, steps, settle, mcp };
   }
   function markDirty() {
     const value = validate();
-    dirty = !value.ok || Math.abs(value.threshold - saved.speakerThreshold) > 1e-9 || value.steps !== saved.maxSteps || value.mcp.normalized !== saved.mcpServers;
+    dirty = !value.ok || Math.abs(value.threshold - saved.speakerThreshold) > 1e-9 || value.steps !== saved.maxSteps || value.settle !== saved.settleMs || value.mcp.normalized !== saved.mcpServers;
     $('saveStatus').textContent = dirty ? '有尚未保存的修改。' : '参数仅保存在本机配置中。';
     $('saveStatus').className = 'save-status';
   }
   function applyValues(config) {
     const threshold = thresholdValid(Number(config.speakerThreshold)) ? Number(config.speakerThreshold) : DEFAULTS.speakerThreshold;
     const steps = stepsValid(Number(config.maxSteps)) ? Number(config.maxSteps) : DEFAULTS.maxSteps;
+    const settle = settleValid(Number(config.settleMs)) ? Number(config.settleMs) : DEFAULTS.settleMs;
     const mcp = parseMcpConfig(config.mcpServers);
     const mcpText = mcp.ok ? mcp.normalized : DEFAULTS.mcpServers;
-    saved = { speakerThreshold: threshold, maxSteps: steps, mcpServers: mcpText };
+    saved = { speakerThreshold: threshold, maxSteps: steps, settleMs: settle, mcpServers: mcpText };
     thresholdRange.value = String(threshold);
     thresholdNumber.value = threshold.toFixed(2);
     stepsRange.value = String(steps);
     stepsNumber.value = String(steps);
+    settleRange.value = String(settle);
+    settleNumber.value = String(settle);
     mcpInput.value = mcpText;
     setRangeFill(thresholdRange);
     setRangeFill(stepsRange);
+    setRangeFill(settleRange);
     dirty = false;
     validate();
     $('saveStatus').textContent = '参数仅保存在本机配置中。';
@@ -377,15 +417,20 @@
   thresholdNumber.addEventListener('input', () => syncThreshold('number'));
   stepsRange.addEventListener('input', () => syncSteps('range'));
   stepsNumber.addEventListener('input', () => syncSteps('number'));
+  settleRange.addEventListener('input', () => syncSettle('range'));
+  settleNumber.addEventListener('input', () => syncSettle('number'));
   mcpInput.addEventListener('input', markDirty);
   $('resetBtn').addEventListener('click', () => {
     thresholdRange.value = String(DEFAULTS.speakerThreshold);
     thresholdNumber.value = DEFAULTS.speakerThreshold.toFixed(2);
     stepsRange.value = String(DEFAULTS.maxSteps);
     stepsNumber.value = String(DEFAULTS.maxSteps);
+    settleRange.value = String(DEFAULTS.settleMs);
+    settleNumber.value = String(DEFAULTS.settleMs);
     mcpInput.value = DEFAULTS.mcpServers;
     setRangeFill(thresholdRange);
     setRangeFill(stepsRange);
+    setRangeFill(settleRange);
     markDirty();
   });
   $('saveBtn').addEventListener('click', async () => {
@@ -394,9 +439,9 @@
     $('saveBtn').disabled = true;
     $('saveStatus').textContent = '正在保存…';
     try {
-      const config = await window.dsapi.saveConfig({ speakerThreshold: value.threshold, maxSteps: value.steps, mcpServers: value.mcp.normalized });
+      const config = await window.dsapi.saveConfig({ speakerThreshold: value.threshold, maxSteps: value.steps, settleMs: value.settle, mcpServers: value.mcp.normalized });
       applyValues(config);
-      $('saveStatus').textContent = '已保存。阈值在语音监听重启后生效，最大轮数在下一任务生效，MCP 配置在下一次 MCP 调用时重新连接。';
+      $('saveStatus').textContent = '已保存。阈值在语音监听重启后生效，最大轮数在下一任务生效，截图延迟在下一次截图生效，MCP 配置在下一次 MCP 调用时重新连接。';
       $('saveStatus').className = 'save-status ok';
       const button = $('saveBtn');
       button.textContent = '已保存';

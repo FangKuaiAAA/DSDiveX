@@ -113,6 +113,7 @@ function normTaskPrompt(v) {
 
 let cfg = Object.assign({}, DEFAULT_CFG);
 let helper, agent, glow, annotation, voice, tray, bridge = null;
+let voiceModelLoading = false; // 本次语音进程是否仍在加载模型（加载完成前不显示“正在监听”）
 let settingsWin = null, indicatorWin = null, permWin = null, developerWin = null;
 let pendingAgentUserRequest = null;
 let latestAgentArtifact = null;
@@ -215,7 +216,15 @@ function modelMissingMessage(mc) {
 }
 
 function ensureDock() {
-  try { if (app.dock) app.dock.show(); } catch (_) {}
+  if (!platform.isMac) return;
+  try {
+    // macOS 在创建跨空间/全屏覆盖窗口后可能把进程切为 accessory（程序坞图标时有时无）；
+    // 只在图标确实不可见时恢复 regular 并 show()，避免反复 show 触发屏幕参数事件。
+    const visible = app.dock && typeof app.dock.isVisible === 'function' ? app.dock.isVisible() : true;
+    if (visible) return;
+    if (typeof app.setActivationPolicy === 'function') app.setActivationPolicy('regular');
+    if (app.dock) app.dock.show();
+  } catch (_) {}
 }
 
 function cfgPath() { return path.join(app.getPath('userData'), 'config.json'); }
@@ -430,6 +439,7 @@ async function startVoice(muteMs) {
     console.log(`[voice] 热词 ${hw.terms.length}/${hw.limit}（App ${hw.counts.apps} / 内置 ${hw.counts.dev + hw.counts.sys} / 附加 ${hw.counts.extra}）${hw.truncated ? `，超出上限已截断 ${hw.truncated} 条` : ''}`);
   }
   if (voice.running) return;
+  voiceModelLoading = true;
   try {
     voice.start({
       muteMs: Math.max(0, Math.round(Number(muteMs) || 0)), asr,
@@ -464,8 +474,12 @@ async function setVoiceListening(enabled) {
     if (voice && voice.running) {
       const sent = voice.setListening(true);
       if (sent) {
-        lastVoiceState = { state: 'starting', message: '恢复语音监听…' };
+        lastVoiceState = voiceModelLoading
+          ? { state: 'starting', message: '等待语音模型加载…' }
+          : { state: 'starting', message: '恢复语音监听…' };
         broadcast('voice', lastVoiceState);
+        updateTrayMenu();
+        return;
       } else {
         await startVoice(0);
       }
@@ -614,6 +628,7 @@ function createConfirmToastWindow() {
     });
     try { confirmToastWin.setAlwaysOnTop(true, 'pop-up-menu'); } catch (_) {}
     try { confirmToastWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
+    ensureDock();
     confirmToastWin.webContents.on('did-finish-load', () => {
       confirmToastReady = false;
       if (confirmToastState && confirmToastWin && !confirmToastWin.isDestroyed()) {
@@ -1059,6 +1074,7 @@ function revealTrayMenu(bounds) {
 }
 
 function createTrayMenuWindow() {
+  if (!platform.isWin) return; // 仅 Windows 使用自绘托盘菜单；macOS 走原生菜单
   if (trayMenuWin && !trayMenuWin.isDestroyed()) return;
   try {
     trayMenuReady = false;
@@ -1107,6 +1123,13 @@ function createTrayMenuWindow() {
 }
 
 function showTrayMenu(bounds) {
+  // macOS 使用系统原生菜单：不创建自绘窗口（避免启动时误弹小窗），点图标开主窗口、右键出菜单
+  if (platform.isMac) {
+    try {
+      if (tray) tray.popUpContextMenu(Menu.buildFromTemplate(buildTrayMenuTemplate(trayMenuOptions())));
+    } catch (_) {}
+    return;
+  }
   if (Date.now() < trayMenuIgnoreOpenUntil) {
     trayMenuIgnoreOpenUntil = 0;
     return;
@@ -1161,9 +1184,13 @@ function createTray() {
       if (platform.isMac) img.setTemplateImage(true);
     }
     tray = new Tray(img);
-    createTrayMenuWindow();
-    tray.on('click', () => { trayMenuIgnoreOpenUntil = 0; hideTrayMenu(); openSettingsWindow(); });
-    tray.on('double-click', () => openSettingsWindow());
+    if (platform.isWin) createTrayMenuWindow();
+    tray.on('click', () => {
+      // macOS：点击菜单栏图标弹出系统原生菜单（不再直接打开主窗口）
+      if (platform.isMac) { showTrayMenu(); return; }
+      trayMenuIgnoreOpenUntil = 0; hideTrayMenu(); openSettingsWindow();
+    });
+    if (!platform.isMac) tray.on('double-click', () => openSettingsWindow());
     tray.on('right-click', (_event, bounds) => showTrayMenu(bounds));
     updateTrayMenu();
   } catch (e) { console.error('tray create failed', e); }
@@ -1340,6 +1367,7 @@ async function stopService() {
   console.log('[service] 停止服务…');
   serviceOn = false;
   voiceStartSeq++;
+  voiceModelLoading = false;
   stopOverlayKeeper();
   if (voiceRestartTimer) { clearTimeout(voiceRestartTimer); voiceRestartTimer = null; }
   try { if (voice) voice.stop(); } catch (_) {}
@@ -1706,7 +1734,15 @@ app.whenReady().then(async () => {
     modelsDir: localModelsDir(),
     bundledModelsDir: bundledModelsDir(),
     log: (m, level) => { try { if (agent) agent.log(m, level); else console.log(m); } catch (_) {} },
-    onState: (s) => { if (!serviceOn && s.state !== 'off') return; lastVoiceState = s; broadcast('voice', s); },
+    onModelState: (loading) => { voiceModelLoading = !!loading; },
+    onState: (s) => {
+      if (!serviceOn && s.state !== 'off') return;
+      // 模型仍在加载：即使用户重新打开“监听”，顶部仍显示等待加载，不提前跳到“正在监听”
+      if (voiceModelLoading && ['listening', 'speaking', 'transcribing'].includes(s.state)) {
+        s = { state: 'starting', message: '等待语音模型加载…' };
+      }
+      lastVoiceState = s; broadcast('voice', s);
+    },
     onLevel: (v) => { if (serviceOn) broadcast('voiceLevel', v); },
     onSpeaker: (event) => { if (event) broadcast('speaker', event); },
     onPartial: (text, meta) => {
@@ -1738,6 +1774,8 @@ app.whenReady().then(async () => {
   createTray();
   ensureDock();
   openSettingsWindow();
+  // 兜底：覆盖窗口显隐/系统切换空间后若程序坞图标被系统隐藏，及时恢复（仅 macOS 且隐藏时才调用）
+  if (platform.isMac) setInterval(ensureDock, 3000);
 
   // OSWorld bridge (opt-in): DSD_BRIDGE_PORT=17345 npm start
   // Runs DSDiveX in no-voice mode and exposes a loopback HTTP /execute endpoint.

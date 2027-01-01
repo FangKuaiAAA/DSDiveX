@@ -593,7 +593,7 @@ App 为 **ad-hoc 签名**（`com.dsdivex.mac`，带 identifier 的 designated re
 
 ---
 
-**开发者**：FangKuaiAAA（bilibili-方x盒）
+**开发者**：FangKuaiAAA（bilibili-方x盒）、a961282799-crypto、dlam567
 
 ---
 

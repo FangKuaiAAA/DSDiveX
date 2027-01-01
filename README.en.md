@@ -583,7 +583,7 @@ Voice is "say a sentence → immediately execute an instruction"; latency mainly
 
 ---
 
-**Developer**: FangKuaiAAA (bilibili-方x盒)
+**Developer**: FangKuaiAAA (bilibili-方x盒), a961282799-crypto, dlam567
 
 ---
 

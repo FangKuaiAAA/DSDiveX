@@ -804,6 +804,42 @@ func doAxTree(_ obj: [String: Any]) -> [String: Any] {
             "title": axString(winEl, kAXTitleAttribute as String), "lines": lines]
 }
 
+func doAxInfo(_ obj: [String: Any]) -> [String: Any] {
+    let ref = (obj["ref"] as? String) ?? ""
+    guard let el = axStore[ref] else { return ["ok": false, "error": "stale_ref"] }
+    let role = axString(el, kAXRoleAttribute as String)
+    let title = axString(el, kAXTitleAttribute as String)
+    let desc = axString(el, kAXDescriptionAttribute as String)
+    let val = axString(el, kAXValueAttribute as String)
+    let ident = axString(el, "AXIdentifier")
+    let name = !title.isEmpty ? title : (!desc.isEmpty ? desc : val)
+    return ["ok": true, "role": role, "name": String(name.prefix(160)),
+            "automation_id": String(ident.prefix(120)), "value": String(val.prefix(120))]
+}
+
+func doElementAt(_ obj: [String: Any]) -> [String: Any] {
+    guard AXIsProcessTrusted() else { return ["ok": false, "error": "no_accessibility"] }
+    let disp = CGDisplayBounds(CGMainDisplayID())
+    let sw = max(1.0, Double(disp.width)), sh = max(1.0, Double(disp.height))
+    let nx = max(0.0, min(1000.0, (obj["x"] as? NSNumber)?.doubleValue ?? 0))
+    let ny = max(0.0, min(1000.0, (obj["y"] as? NSNumber)?.doubleValue ?? 0))
+    let pt = CGPoint(x: disp.minX + nx / 1000.0 * sw, y: disp.minY + ny / 1000.0 * sh)
+    let sys = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(sys, 0.25)
+    var elRef: AXUIElement?
+    let err = AXUIElementCopyElementAtPosition(sys, Float(pt.x), Float(pt.y), &elRef)
+    guard err == .success, let el = elRef else { return ["ok": false, "error": "element_not_found"] }
+    let role = axString(el, kAXRoleAttribute as String)
+    let title = axString(el, kAXTitleAttribute as String)
+    let desc = axString(el, kAXDescriptionAttribute as String)
+    let val = axString(el, kAXValueAttribute as String)
+    let ident = axString(el, "AXIdentifier")
+    let name = !title.isEmpty ? title : (!desc.isEmpty ? desc : val)
+    return ["ok": true, "role": role, "name": String(name.prefix(160)),
+            "automation_id": String(ident.prefix(120)), "class_name": role,
+            "pixel": [Int(pt.x), Int(pt.y)]]
+}
+
 func doAxAct(_ obj: [String: Any]) -> [String: Any] {
     let ref = (obj["ref"] as? String) ?? ""
     guard let el = axStore[ref] else { return ["ok": false, "error": "stale_ref"] }
@@ -1500,6 +1536,12 @@ let KEYCODES: [String: CGKeyCode] = [
     "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
     "home": 115, "pageup": 116, "forwarddelete": 117, "end": 119, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126
 ]
+// 合成键盘事件标记：双击 Esc 检测必须忽略 Agent 自己注入的按键（例如连续两步 key esc），
+// 否则会被误判成用户双击 Esc 导致任务被强制终止。
+let synthKeyMarker: Int64 = 0x44534458 // 'DSDX'
+func markSynth(_ e: CGEvent) {
+    e.setIntegerValueField(.eventSourceUserData, value: synthKeyMarker)
+}
 func postKey(_ code: CGKeyCode, _ flags: CGEventFlags) {
     let src = CGEventSource(stateID: .hidSystemState)
     var mods: [CGKeyCode] = []
@@ -1508,15 +1550,15 @@ func postKey(_ code: CGKeyCode, _ flags: CGEventFlags) {
     if flags.contains(.maskAlternate) { mods.append(58) }
     if flags.contains(.maskControl) { mods.append(59) }
     for m in mods {
-        if let e = CGEvent(keyboardEventSource: src, virtualKey: m, keyDown: true) { e.flags = flags; e.post(tap: .cghidEventTap) }
+        if let e = CGEvent(keyboardEventSource: src, virtualKey: m, keyDown: true) { e.flags = flags; markSynth(e); e.post(tap: .cghidEventTap) }
         usleep(8000)
     }
-    if let d = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true) { d.flags = flags; d.post(tap: .cghidEventTap) }
+    if let d = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: true) { d.flags = flags; markSynth(d); d.post(tap: .cghidEventTap) }
     usleep(18000)
-    if let u = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) { u.flags = flags; u.post(tap: .cghidEventTap) }
+    if let u = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: false) { u.flags = flags; markSynth(u); u.post(tap: .cghidEventTap) }
     usleep(8000)
     for m in mods.reversed() {
-        if let e = CGEvent(keyboardEventSource: src, virtualKey: m, keyDown: false) { e.flags = []; e.post(tap: .cghidEventTap) }
+        if let e = CGEvent(keyboardEventSource: src, virtualKey: m, keyDown: false) { e.flags = []; markSynth(e); e.post(tap: .cghidEventTap) }
         usleep(8000)
     }
     usleep(6000)
@@ -1784,6 +1826,8 @@ func handle(_ line: String) {
     case "axact":
         let r = axWithWait(obj) { doAxAct(obj) }
         emitResponse(id, r)
+    case "axinfo": emitResponse(id, doAxInfo(obj))
+    case "element_at": emitResponse(id, doElementAt(obj))
     case "type":
         emitResponse(id, lockedAction(obj) { doType(obj) })
     case "key":
@@ -1862,7 +1906,11 @@ func setupDoubleEscTap() {
             if type == .keyDown {
                 let code = event.getIntegerValueField(.keyboardEventKeycode)
                 let rep = event.getIntegerValueField(.keyboardEventAutorepeat)
-                if code == 53 && rep == 0 { noteEscKeyDown() }
+                let userData = event.getIntegerValueField(.eventSourceUserData)
+                let flags = event.flags
+                let hasMod = flags.contains(.maskCommand) || flags.contains(.maskControl) || flags.contains(.maskAlternate)
+                // 只统计真实物理 Esc（排除本 helper 注入的合成按键，以及带修饰键的组合键）
+                if code == 53 && rep == 0 && userData != synthKeyMarker && !hasMod { noteEscKeyDown() }
             }
             return Unmanaged.passUnretained(event)
         }

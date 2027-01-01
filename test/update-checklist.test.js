@@ -447,10 +447,15 @@ test('settings page uses fixed dark Apple-style select and exposes speaker contr
   assert.match(html, /id="userNoticePopupEnabled"/);
   assert.match(html, /id="userNoticeToastEnabled"/);
   assert.match(html, /id="userNoticeSoundEnabled"/);
+  assert.match(html, /id="noticeToastOption"/);
+  assert.match(html, /id="noticeSoundOption"/);
+  assert.match(html, /el\.style\.display = PLAT\.isWin \? '' : 'none'/);
   assert.match(html, /USER_DECISION_FIELDS/);
   assert.match(html, /id="openDeveloperBtn"/);
   assert.match(html, /onShowView/);
-  assert.match(html, /const cloud = provider === 'deepseek';\s*const local = provider === 'qwen3mlx' \|\| provider === 'qwen3vulkan';\s*const hotwordsSupported = local \|\| cloud;/);
+  assert.match(html, /const cloud = provider === 'deepseek';\s*const local = provider === 'qwen3mlx' \|\| provider === 'qwen3vulkan';\s*\/\/ DeepSeek 云端识别接口不支持热词上下文：仅本地引擎可用\s*const hotwordsSupported = local;/);
+  assert.match(html, /云端 DeepSeek 不支持热词上下文/);
+  assert.match(html, /async function refreshModelStatus\(\)[\s\S]*?getRuntime\(\)/);
   assert.match(html, /setDisabled\('asrApiKey', !cloud, cloudOnly\)/);
   assert.match(html, /setDisabled\('asrBaseUrl', !cloud, cloudOnly\)/);
   assert.match(html, /for \(const id of \['hotwordsEnabled', 'hotwordsIncludeApps', 'hotwordsExtra'\]\) setDisabled\(id, !hotwordsSupported, hotwordsReason\)/);

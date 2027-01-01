@@ -346,7 +346,7 @@ test('run loop detects repeated batches even when raw model text changes and har
     };
     await agent.run();
     assert.equal(round, 4);
-    assert.equal(keyCalls, 2, 'same action may only execute once before the loop guard blocks it in subsequent rounds');
+    assert.equal(keyCalls, 1, 'next step cannot repeat the exact previous step action, so the same key is blocked from step 2 on');
     assert.match(agent.history.map((x) => x.text).join('\n'), /已阻止重复操作/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -365,7 +365,7 @@ test('same long text or select-all/delete input is blocked across adjacent steps
   assert.deepEqual(calls, [doc], 'identical document paste must not run twice within the guard window');
 });
 
-test('failed Word clipboard input is surfaced and similar retries are stopped instead of looping', async () => {
+test('failed Word clipboard input is surfaced and a different retry is allowed; identical adjacent retry is blocked', async () => {
   const { agent, calls } = setup({
     async typeText() { calls.push('type_attempt'); return { ok: false, error: 'clipboard_failed' }; },
   });
@@ -378,9 +378,13 @@ test('failed Word clipboard input is surfaced and similar retries are stopped in
   agent.currentStep = 2;
   const second = await agent.runTool({ type: 'type', text: '第二版措辞不同的总结正文', raw: 'type "第二版总结"' });
   assert.equal(second.ok, false);
-  assert.equal(second.repeatBlocked, true);
-  assert.match(second.result, /已阻止连续重试大段粘贴/);
-  assert.deepEqual(calls, ['type_attempt'], 'similar large paste must not be retried after focus/paste failure');
+  assert.notEqual(second.repeatBlocked, true);
+  agent.currentStep = 3;
+  const third = await agent.runTool({ type: 'type', text: '第二版措辞不同的总结正文', raw: 'type "第二版总结"' });
+  assert.equal(third.ok, false);
+  assert.equal(third.repeatBlocked, true);
+  assert.match(third.result, /下一步操作不能与上一步相同/);
+  assert.deepEqual(calls, ['type_attempt', 'type_attempt'], 'changed retry allowed, identical action on the very next step blocked');
 });
 
 test('MCP DSL lists servers/tools, distinguishes read-only tools and executes tool calls', async () => {
