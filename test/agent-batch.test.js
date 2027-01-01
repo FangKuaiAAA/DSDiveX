@@ -287,7 +287,8 @@ test('stage_done milestones persist in later-round context without becoming tool
   agent.completedStages.push({ step: 1, text: '已整理桌面上的文档', at: Date.now() });
   const text = agent.buildExecText({ imgW: 1024, imgH: 640, contextText: '', lastResult: '', plan: '' }).dynamicText;
   assert.match(text, /已经完成的阶段任务/);
-  assert.match(text, /已整理桌面上的文档/);
+  assert.match(text, /\[已完成·第1步\] 已整理桌面上的文档/);
+  assert.match(text, /历史 part_done 里程碑/);
   assert.match(text, /禁止重新打开、重复操作、撤销/);
   assert.match(text, /除了用户重复要求外，禁止重复执行上面已经完成的这些操作/);
 });
@@ -599,6 +600,18 @@ test('prompt rules are synced and screen-change monitoring is removed from helpe
     assert.match(rules, /不能把输入框里残留的待发送文字/);
     assert.match(rules, /未完成的加载\/进度条/);
     assert.match(rules, /所有必需条件都有独立、可见的结果证据时立即输出 done/);
+    assert.match(rules, /【置灰先补前置】/);
+    assert.match(rules, /等待前置条件满足/);
+    assert.match(rules, /不要干等它自己变亮/);
+    assert.match(rules, /【先确认选中与焦点】/);
+    assert.match(rules, /先确认目标项已高亮选中/);
+    assert.match(rules, /【历史记录仅作摘要】/);
+    assert.match(rules, /不要因为显示截断而重复输入或重发/);
+    assert.match(rules, /【子目标停损】/);
+    assert.match(rules, /连续 3 轮没有可见推进/);
+    assert.match(rules, /【保存前核对】/);
+    assert.match(rules, /保存位置；②文件名（含扩展名）；③文件格式/);
+    assert.match(rules, /不要反复 esc 取消重开或连续保存/);
     assert.match(rules, /输入框或输入面板输入内容后必须有确认动作/);
     assert.match(rules, /若有专用的输入面板/);
     assert.match(rules, /必须确保输入面板得到确认后消失/);
@@ -704,5 +717,21 @@ test('scroll amplitude is capped at 5 lines in parser and both platform helpers'
   const py = read('native/win/helper.py');
   assert.match(py, /禁止超过 5 行的滑动/);
   assert.match(py, /n = min\(1, n\)/);
+});
+
+test('history display marks success/failure and summarizes long typed input without implying truncation', () => {
+  const { agent } = setup();
+  const longText = '很长的一段输入内容'.repeat(12);
+  const okLine = agent.formatHistoryOp(8, { type: 'type', raw: 'type "很长的一段输入内容…"', text: longText, ok: true, result: '已键盘输入「很长的一段输入内容」' });
+  assert.match(okLine, /^第8步 \[成功\] type "/);
+  assert.match(okLine, /仅摘要，实际已完整输入/);
+  assert.ok(okLine.includes(`共${Array.from(longText).length}字`));
+  const shortLine = agent.formatHistoryOp(2, { type: 'type', raw: 'type "短文本"', text: '短文本', ok: true, result: '已键盘输入「短文本」' });
+  assert.match(shortLine, /^第2步 \[成功\] type "短文本" → 已键盘输入「短文本」$/);
+  const failLine = agent.formatHistoryOp(3, { type: 'key', raw: 'key enter', ok: false, result: '按键失败（?）' });
+  assert.match(failLine, /^第3步 \[失败\] key enter → 按键失败/);
+  const dyn = agent.buildExecText({ imgW: 1024, imgH: 640, contextText: '', lastResult: '', plan: '' }).dynamicText;
+  assert.match(dyn, /格式：第X步 \[成功\/失败\] 命令 → 结果；较长的输入文字仅显示摘要并标注总字数，实际已按完整内容执行/);
+  assert.match(dyn, /\[阶段完成·part_done\] 表示该阶段已确认完成/);
 });
 
