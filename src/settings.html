@@ -1274,7 +1274,7 @@
     if (row) row.classList.toggle('on', auto);
     $('userAutoAuthorizeState').textContent = auto
       ? '已启用。软件不提示、不中断，全部自动执行。'
-      : '关闭。启用后不提示、不中断，所有操作全部自动执行。';
+      : '当前已关闭。启用后不提示、不中断，所有操作全部自动执行。';
     const note = $('userDecisionNote');
     if (!note) return;
     note.textContent = auto

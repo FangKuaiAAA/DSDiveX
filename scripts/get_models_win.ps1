@@ -1,4 +1,4 @@
-# Download the Windows local ASR model package contents (Qwen3-ASR-0.6B GGUF + mmproj + Silero VAD).
+﻿# Download the Windows local ASR model package contents (Qwen3-ASR-0.6B GGUF + mmproj + Silero VAD).
 # Layout (consumed by lib/voice.js and main.js):
 #   <用户文稿>\DSDiveXModel\qwen3-asr\Qwen3-ASR-0.6B-Q8_0.gguf
 #   <用户文稿>\DSDiveXModel\qwen3-asr\mmproj-Qwen3-ASR-0.6B-Q8_0.gguf

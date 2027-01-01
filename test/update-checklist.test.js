@@ -78,6 +78,24 @@ test('tray menu shows 监听 checkbox only when voice is configured and toggles 
   assert.deepEqual(toggles, [false, true]);
 });
 
+test('tray menu disables and unchecks 监听 when voice is unavailable', () => {
+  const toggles = [];
+  const opts = {
+    serviceOn: true, voiceConfigured: true, voiceUnavailable: true, listenEnabled: true,
+    onToggleListen: (v) => toggles.push(v),
+  };
+  const modelItem = buildTrayMenuModel(opts).items.find((x) => x.id === 'listen');
+  assert.ok(modelItem);
+  assert.equal(modelItem.checked, false);
+  assert.equal(modelItem.disabled, true);
+  const templateItem = buildTrayMenuTemplate(opts).find((x) => x.label === '监听');
+  assert.ok(templateItem);
+  assert.equal(templateItem.checked, false);
+  assert.equal(templateItem.enabled, false);
+  templateItem.click({ checked: true });
+  assert.deepEqual(toggles, []);
+});
+
 test('voice control commands stop and resume listening without becoming agent tasks', () => {
   for (const text of ['停止监听', '停止监听。', '请关闭监听功能', '不要监听', '停止 DSDiveX 的监听']) {
     assert.equal(voiceControlIntent(text), 'stop', text);

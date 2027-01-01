@@ -422,6 +422,7 @@ async function startVoice(muteMs) {
       try { if (agent) agent.log(msg, 'warn'); } catch (_) {}
       lastVoiceState = { state: 'error', message: '未找到语音模型包，请解压到 ' + mc.dir };
       broadcast('voice', lastVoiceState);
+      updateTrayMenu();
       return;
     }
     if (asr.provider === 'qwen3vulkan' && !platform.firstExisting(platform.llamaServerCandidates(path.join(__dirname)))) {
@@ -430,6 +431,7 @@ async function startVoice(muteMs) {
       try { if (agent) agent.log(msg, 'warn'); } catch (_) {}
       lastVoiceState = { state: 'error', message: '缺少 llama-server（Vulkan 语音后端）' };
       broadcast('voice', lastVoiceState);
+      updateTrayMenu();
       return;
     }
     const hw = await collectHotwords(cfg, { log: true });
@@ -457,6 +459,10 @@ async function startVoice(muteMs) {
 function voiceConfigured() {
   // 托盘菜单项是否显示只取决于“是否配置了语音模型”；监听开关负责 checked 状态与启停，不能反过来隐藏自己。
   return normAsrProvider(cfg.asrProvider) !== 'none' && !process.env.DSD_NO_VOICE && !bridge;
+}
+// 语音实际不可用（缺模型/缺 Vulkan 后端/worker 报错等）：托盘“监听”灰显且不勾选。
+function voiceUnavailable() {
+  return !voiceConfigured() || lastVoiceState.state === 'error';
 }
 
 async function setVoiceListening(enabled) {
@@ -892,6 +898,7 @@ function trayMenuOptions() {
   return {
     serviceOn,
     voiceConfigured: voiceConfigured(),
+    voiceUnavailable: voiceUnavailable(),
     listenEnabled: cfg.listenEnabled !== false,
     onToggleService: () => serviceOn ? stopService() : startService(),
     onToggleListen: (checked) => setVoiceListening(checked),
@@ -905,6 +912,7 @@ function trayMenuModelNow() {
   return buildTrayMenuModel({
     serviceOn,
     voiceConfigured: voiceConfigured(),
+    voiceUnavailable: voiceUnavailable(),
     listenEnabled: cfg.listenEnabled !== false,
   });
 }
@@ -1603,7 +1611,7 @@ function setupIpc() {
     const action = String(id || '');
     // “监听”开关是持续操作的复选项：切换后保持菜单打开，实时显示最新勾选状态。
     if (action === 'listen') {
-      if (!serviceOn) return;
+      if (!serviceOn || voiceUnavailable()) return;
       Promise.resolve(setVoiceListening(cfg.listenEnabled === false)).catch((e) => console.error('[tray] listen action failed', e));
       return;
     }
@@ -1710,6 +1718,7 @@ app.whenReady().then(async () => {
     } else {
       console.log('[models] 启动前检测：' + modelMissingMessage(mcStart));
       lastVoiceState = { state: 'error', message: '未找到语音模型包，请解压到 ' + mcStart.dir };
+      updateTrayMenu();
     }
   }
   if (normAsrProvider(cfg.asrProvider) === 'none') {
@@ -1741,7 +1750,7 @@ app.whenReady().then(async () => {
       if (voiceModelLoading && ['listening', 'speaking', 'transcribing'].includes(s.state)) {
         s = { state: 'starting', message: '等待语音模型加载…' };
       }
-      lastVoiceState = s; broadcast('voice', s);
+      lastVoiceState = s; broadcast('voice', s); updateTrayMenu();
     },
     onLevel: (v) => { if (serviceOn) broadcast('voiceLevel', v); },
     onSpeaker: (event) => { if (event) broadcast('speaker', event); },
