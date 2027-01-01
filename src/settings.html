@@ -1973,10 +1973,16 @@
       const note = $('modelsNote');
       if (note && rt.modelsDir) {
         const rootDir = rt.modelsDir.replace(/[\\/](?:models|DSDiveXModel)[\\/]?$/, '');
-        note.textContent = rt.modelsOk
-          ? `ASR 模型目录：${rt.modelsDir}（已检测到模型；每次启动服务时自动检测）`
-          : `ASR 模型目录：${rt.modelsDir}（未检测到模型：请将 ${rt.modelPackage || 'DSDiveX-models-v0.5.0-macos-arm64.zip'} 解压到文稿文件夹 ${rootDir}，每次启动服务时自动检测）`;
-        note.style.color = rt.modelsOk ? '' : '#ffb340';
+        if (rt.modelsOk) {
+          note.textContent = `ASR 模型目录：${rt.modelsDir}（已检测到 ASR 模型；VAD 与声纹模型已随 App 内置）`;
+          note.style.color = '';
+        } else if (rt.cloudAsr) {
+          note.textContent = `ASR 模型目录：${rt.modelsDir}（未检测到本地 ASR 模型；当前使用云端识别，不影响使用；切句/人声识别/声纹使用 App 内置模型）`;
+          note.style.color = '';
+        } else {
+          note.textContent = `ASR 模型目录：${rt.modelsDir}（未检测到 ASR 模型：请将 ${rt.modelPackage || 'DSDiveX-models-v0.5.0-macos-arm64.zip'} 解压到文稿文件夹 ${rootDir}，每次启动服务时自动检测）`;
+          note.style.color = '#ffb340';
+        }
       }
       await refreshSpeakerStatus(rt);
     }

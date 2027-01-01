@@ -1319,14 +1319,14 @@ def main():
                 control.start_speaker_enrollment.clear()
                 if speaker is None:
                     emit({"event": "speaker_enrollment_error", "error": "speaker_unavailable"})
-                elif cloud_mode:
-                    emit({"event": "speaker_enrollment_error", "error": "speaker_enrollment_requires_local_asr"})
                 else:
+                    # 云端识别模式下同样支持声纹采集：不校验朗读内容，只按音质/时长/噪声门限采样本
                     speaker.begin_enrollment()
                     enrollment_active = True
                     enrollment_ambient_reset.set()
                     emit({"event": "speaker_enrollment_started", "required": 3,
-                          "phrases": SPEAKER_ENROLLMENT_PHRASES})
+                          "phrases": SPEAKER_ENROLLMENT_PHRASES,
+                          "content_checked": not cloud_mode})
             if control.reset_speaker.is_set():
                 control.reset_speaker.clear()
                 if speaker is not None:
@@ -1491,6 +1491,35 @@ def main():
                                       "noise_floor": round(effective_noise, 5), "noise_db": round(snr_db, 1),
                                       "voice_activity_ratio": round(segment_voice_ratio, 3),
                                       "clipping": round(clipping, 3), "content_checked": False})
+                            elif cloud_mode:
+                                # 云端 ASR 在 Node 侧，worker 无法拿到文本做内容校验；直接按音质门槛收录样本
+                                ok_sample, sample_info = speaker.add_enrollment_sample(samples)
+                                qinfo = {"speech_rms": round(speech_rms, 5), "noise_floor": round(effective_noise, 5),
+                                         "noise_db": round(snr_db, 1), "voice_activity_ratio": round(segment_voice_ratio, 3),
+                                         "clipping": round(clipping, 3)}
+                                if not ok_sample:
+                                    emit({"event": "speaker_enrollment_progress", "accepted": False,
+                                          "reason": sample_info.get("reason", "sample_rejected"),
+                                          "count": speaker.profile_count, "required": 3,
+                                          "duration_ms": speaker.profile_duration_ms,
+                                          "heard_text": "", "content_checked": False, **qinfo})
+                                else:
+                                    enrollment_ambient_reset.set()
+                                    count = speaker.profile_count
+                                    total_ms = speaker.profile_duration_ms
+                                    if count >= 3 and total_ms >= 2500:
+                                        if speaker.finish_enrollment():
+                                            enrollment_active = False
+                                            emit({"event": "speaker_enrollment_done", "count": count,
+                                                  "duration_ms": total_ms, "prototypes": len(speaker.prototypes),
+                                                  "threshold": speaker.threshold, "profile_exists": True,
+                                                  "content_checked": False, "last_text": "", **qinfo})
+                                        else:
+                                            emit({"event": "speaker_enrollment_error", "error": "profile_save_failed"})
+                                    else:
+                                        emit({"event": "speaker_enrollment_progress", "accepted": True,
+                                              "count": count, "required": 3, "duration_ms": total_ms,
+                                              "heard_text": "", "content_checked": False, **qinfo})
                             else:
                                 enroll_info = {"phrase_index": min(2, speaker.profile_count),
                                                "noise_floor": round(effective_noise, 5),

@@ -193,6 +193,7 @@ function findWinModels(dir) {
   }
   return found || {};
 }
+// 只检测用户“文稿/DSDiveXModel”中的 ASR 模型（VAD / 声纹随 App 内置，不在此检测）
 function checkLocalModels() {
   const dir = localModelsDir();
   if (platform.isWin) {
@@ -200,14 +201,10 @@ function checkLocalModels() {
     const missing = [];
     if (!f.main) missing.push('qwen3-asr/Qwen3-ASR-0.6B-*.gguf');
     if (!f.mmproj) missing.push('qwen3-asr/mmproj-*.gguf');
-    const vad = path.join(bundledModelsDir(), 'silero_vad.onnx');
-    try { if (!fs.existsSync(vad)) missing.push('内置 silero_vad.onnx'); } catch (_) { missing.push('内置 silero_vad.onnx'); }
-    return { dir, ok: missing.length === 0, missing, kind: 'gguf', main: f.main || '', mmproj: f.mmproj || '', vad };
+    return { dir, ok: missing.length === 0, missing, kind: 'gguf', main: f.main || '', mmproj: f.mmproj || '' };
   }
   const missing = LOCAL_MODEL_FILES.filter((rel) => { try { return !fs.existsSync(path.join(dir, rel)); } catch (_) { return true; } });
-  const vad = path.join(bundledModelsDir(), 'silero_vad.onnx');
-  try { if (!fs.existsSync(vad)) missing.push('内置 silero_vad.onnx'); } catch (_) { missing.push('内置 silero_vad.onnx'); }
-  return { dir, ok: missing.length === 0, missing, kind: 'mlx', vad };
+  return { dir, ok: missing.length === 0, missing, kind: 'mlx' };
 }
 function modelMissingMessage(mc) {
   const miss = mc && mc.missing && mc.missing.length ? `，缺少：${mc.missing.join('、')}` : '';
@@ -1472,6 +1469,7 @@ function setupIpc() {
       service: serviceState,
       modelsDir: mc.dir,
       modelsOk: mc.ok,
+      cloudAsr: normAsrProvider(cfg.asrProvider) === 'deepseek',
       modelPackage: MODEL_PKG_NAME,
       speakerModel: speakerModel ? path.basename(speakerModel) : '',
       speakerProfile: speakerProfileExists,
@@ -1675,12 +1673,14 @@ app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
   }
   // 启动时只显示主窗口；不创建光边/指示窗，不启动语音模型与 Agent，等用户点「启动服务」。
-  const mcStart = checkLocalModels();
-  if (mcStart.ok) {
-    console.log(`[models] 启动前检测：已在 ${mcStart.dir} 找到本地语音模型`);
+  if (normAsrProvider(cfg.asrProvider) === 'deepseek') {
+    console.log('[models] 云端识别模式：不要求本地 ASR 模型（切句/人声识别/声纹使用 App 内置模型）');
   } else {
-    console.log('[models] 启动前检测：' + modelMissingMessage(mcStart));
-    if (normAsrProvider(cfg.asrProvider) !== 'deepseek') {
+    const mcStart = checkLocalModels();
+    if (mcStart.ok) {
+      console.log(`[models] 启动前检测：已在 ${mcStart.dir} 找到 ASR 模型`);
+    } else {
+      console.log('[models] 启动前检测：' + modelMissingMessage(mcStart));
       lastVoiceState = { state: 'error', message: '未找到语音模型包，请解压到 ' + mcStart.dir };
     }
   }
