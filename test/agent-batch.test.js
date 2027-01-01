@@ -245,6 +245,22 @@ test('sensitive actions can use notify-only mode without pausing', async () => {
   assert.match(notices[0].message, /已完成操作/);
 });
 
+test('auto-approved actions emit an output-only yellow notice instead of a system toast request', async () => {
+  const { agent, calls } = setup();
+  agent.cfg.userSensitiveAction = 'auto';
+  agent.running = true; agent.stopFlag = false; agent.currentStep = 1;
+  const notices = []; agent.on('notice', (n) => notices.push(n));
+  const out = await agent.runTool({ type: 'key', key: 'alt+f4', raw: 'key alt+f4' });
+  assert.equal(out.ok, true);
+  assert.deepEqual(calls.filter((x) => x !== 'wait_ui'), ['alt+f4']);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].kind, 'auto_approved');
+  assert.equal(notices[0].channel, 'output');
+  assert.equal(notices[0].tone, 'warning');
+  assert.equal(notices[0].title, '自动审批');
+  assert.match(notices[0].message, /已自动审批命令：key alt\+f4/);
+});
+
 test('manual handling waits for the user to return and then continues without repeating the action', async () => {
   const { agent, calls, step } = setup();
   agent.cfg.userSensitiveAction = 'ask';

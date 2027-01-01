@@ -736,6 +736,14 @@ function presentNativeUserRequestFallback(request) {
 
 function presentAgentNotice(notice) {
   if (!notice || !notice.message) return;
+  const outputOnly = notice.channel === 'output' || notice.kind === 'auto_approved';
+  if (outputOnly) {
+    // 自动审批显示在顶部指示窗的输出气泡位置，作为黄色悬浮提示条；不进入主窗口、不发系统吐司。
+    if (indicatorWin && !indicatorWin.isDestroyed() && !indicatorWin.webContents.isLoading()) {
+      try { indicatorWin.webContents.send('notice', notice); } catch (_) {}
+    }
+    return;
+  }
   if (cfg.userNoticePopupEnabled !== false && settingsWin && !settingsWin.isDestroyed() && !settingsWin.webContents.isLoading()) {
     try { settingsWin.webContents.send('notice', notice); } catch (_) {}
   }

@@ -11,6 +11,7 @@
     --accent: #0a84ff;
     --green: #30d158;
     --orange: #ff9f0a;
+    --yellow: #ffd60a;
     --red: #ff453a;
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   }
@@ -114,6 +115,12 @@
     border-color: rgba(80, 210, 120, .42);
     box-shadow: 0 1px 2px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .08);
   }
+  #bubble.approval.on { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 264px; padding: 7px 12px;
+    background: linear-gradient(180deg, rgba(76, 63, 14, .96), rgba(49, 39, 8, .96));
+    border-color: rgba(255, 214, 10, .52);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .08); }
+  #bubble.approval::before { content: "!"; width: 20px; height: 20px; flex: none; display: grid; place-items: center;
+    border-radius: 7px; background: rgba(255, 214, 10, .2); color: #ffe36b; font-size: 13px; font-weight: 800; }
   #bubbleText {
     position: relative; z-index: 1;
     color: #eef6ff; font-size: 11px; font-weight: 600; line-height: 1.45;
@@ -121,6 +128,7 @@
     max-height: none; overflow: visible;
   }
   #bubble.model #bubbleText { color: #aaf0bb; }
+  #bubble.approval #bubbleText { color: #ffe98b; }
 
   @keyframes rise { from { opacity: 0; transform: translateY(5px) scale(.98); } to { opacity: 1; transform: none; } }
   @media (prefers-reduced-motion: reduce) {
@@ -129,7 +137,7 @@
     .wave i { transition: none; }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-    .module, #bubble, #bubble.model { background: #14161d; }
+    .module, #bubble, #bubble.model, #bubble.approval { background: #14161d; }
     .sglow { display: none; }
   }
 </style>
@@ -164,6 +172,8 @@
   let levels = [0.12, 0.12, 0.12, 0.12, 0.12]; // 最近 5 帧真实语音电平（0..1）
   let lastUserText = '';
   let bubble = { mode: '', text: '' };
+  let approvalTimer = null;
+  let approvalPrevBubble = null;
 
   // 内容变高/变矮时同步窗口高度（保持 270 宽；最小高 180，最高 700）
   function syncSize() {
@@ -224,7 +234,7 @@
     const el = $('bubble');
     if (!bubble.text) { el.className = ''; return; }
     $('bubbleText').textContent = bubble.text;
-    el.className = 'on' + (bubble.mode === 'model' ? ' model' : '');
+    el.className = 'on' + (bubble.mode === 'model' ? ' model' : (bubble.mode === 'approval' ? ' approval' : ''));
     syncSize();
   }
 
@@ -236,7 +246,7 @@
     if (finalNow) {
       // 模型返回：文字替换掉用户输入（绿色）
       bubble = { mode: 'model', text: String(s.finalMessage) };
-    } else if (ACTIVE.includes(st) && lastUserText) {
+    } else if (ACTIVE.includes(st) && lastUserText && bubble.mode !== 'approval') {
       // 新任务开始：恢复显示用户的输入（蓝色）
       bubble = { mode: 'user', text: lastUserText };
     }
@@ -258,6 +268,21 @@
     renderBubble();
   }
 
+  function showAutoApprovalNotice(notice) {
+    if (!notice || !notice.message) return;
+    if (bubble.mode !== 'approval') approvalPrevBubble = Object.assign({}, bubble);
+    bubble = { mode: 'approval', text: String(notice.message) };
+    renderBubble();
+    if (approvalTimer) clearTimeout(approvalTimer);
+    approvalTimer = setTimeout(() => {
+      approvalTimer = null;
+      if (bubble.mode !== 'approval') return;
+      bubble = approvalPrevBubble || { mode: '', text: '' };
+      approvalPrevBubble = null;
+      renderBubble();
+    }, 9000);
+  }
+
   // 真实语音电平（voice_worker 录音时约 16Hz 推送）
   function pushLevel(v) {
     if (voice.state !== 'speaking') return;
@@ -268,6 +293,7 @@
 
   window.dsapi.onStatus(applyStatus);
   window.dsapi.onVoice(applyVoice);
+  if (typeof window.dsapi.onNotice === 'function') window.dsapi.onNotice(showAutoApprovalNotice);
   if (typeof window.dsapi.onVoiceLevel === 'function') window.dsapi.onVoiceLevel(pushLevel);
   (async () => {
     const rt = await window.dsapi.getRuntime();

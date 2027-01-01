@@ -277,6 +277,14 @@ test('Windows user-decision gate supports popup, toast, click, text and voice re
   assert.match(main, /cfg\.userNoticePopupEnabled !== false/);
   assert.match(main, /cfg\.userNoticeToastEnabled === false/);
   assert.match(main, /silent:\s*cfg\.userNoticeSoundEnabled === false/);
+  const indicator = read('src/indicator.html');
+  assert.match(main, /const outputOnly = notice\.channel === 'output' \|\| notice\.kind === 'auto_approved'/);
+  assert.match(main, /if \(outputOnly\) \{[\s\S]*?indicatorWin\.webContents\.send\('notice', notice\)[\s\S]*?return;/);
+  assert.match(agent, /guardPolicy === 'auto' && hasActed[\s\S]*?kind:\s*'auto_approved'[\s\S]*?channel:\s*'output'/);
+  assert.doesNotMatch(settings, /autoApprovalBar|auto-approval-bar/);
+  assert.match(indicator, /#bubble\.approval\.on[\s\S]*?rgba\(76, 63, 14/);
+  assert.match(indicator, /function showAutoApprovalNotice\(notice\)/);
+  assert.match(indicator, /window\.dsapi\.onNotice\(showAutoApprovalNotice\)/);
   assert.match(agent, /c\.userDecisionAutoAuthorize === true/);
   assert.match(agent, /\['notify', 'ask', 'auto'\]\.includes\(c\.userSaveLocationAction\)/);
   assert.match(agent, /\['notify', 'ask', 'auto'\]\.includes\(c\.userSensitiveAction\)/);
