@@ -129,10 +129,19 @@
   }
   #bubble.model #bubbleText { color: #aaf0bb; }
   #bubble.approval #bubbleText { color: #ffe98b; }
+  #bubble.shake { animation: dsd-repeat-shake .42s cubic-bezier(.36, .07, .19, .97) both; }
 
   @keyframes rise { from { opacity: 0; transform: translateY(5px) scale(.98); } to { opacity: 1; transform: none; } }
+  @keyframes dsd-repeat-shake {
+    0%, 100% { transform: translateX(0); }
+    18% { transform: translateX(-4px); }
+    36% { transform: translateX(4px); }
+    54% { transform: translateX(-3px); }
+    72% { transform: translateX(2px); }
+    88% { transform: translateX(-1px); }
+  }
   @media (prefers-reduced-motion: reduce) {
-    #bubble.on { animation: none; }
+    #bubble.on, #bubble.shake { animation: none; }
     .sglow { animation: none; transition: none; }
     .wave i { transition: none; }
   }
@@ -174,6 +183,7 @@
   let bubble = { mode: '', text: '' };
   let approvalTimer = null;
   let approvalPrevBubble = null;
+  let lastBubbleShown = { key: '', at: 0 };
 
   // 内容变高/变矮时同步窗口高度（保持 270 宽；最小高 180，最高 700）
   function syncSize() {
@@ -235,6 +245,17 @@
     if (!bubble.text) { el.className = ''; return; }
     $('bubbleText').textContent = bubble.text;
     el.className = 'on' + (bubble.mode === 'model' ? ' model' : (bubble.mode === 'approval' ? ' approval' : ''));
+    if (bubble.mode === 'model' || bubble.mode === 'approval') {
+      const key = bubble.mode + '|' + bubble.text;
+      const now = performance.now();
+      if (lastBubbleShown.key === key && now - lastBubbleShown.at <= 1800) {
+        el.classList.remove('shake');
+        void el.offsetWidth;
+        el.classList.add('shake');
+        el.addEventListener('animationend', () => el.classList.remove('shake'), { once: true });
+      }
+      lastBubbleShown = { key, at: now };
+    } else lastBubbleShown = { key: '', at: 0 };
     syncSize();
   }
 

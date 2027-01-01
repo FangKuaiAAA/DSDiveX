@@ -48,6 +48,10 @@ test('tray menu shows 监听 checkbox only when voice is configured and toggles 
   assert.ok(item);
   assert.equal(item.type, 'checkbox');
   assert.equal(item.checked, true);
+  const stoppedModel = buildTrayMenuModel({ serviceOn: false, voiceConfigured: true, listenEnabled: false });
+  const stoppedItem = stoppedModel.items.find((x) => x.id === 'listen');
+  assert.equal(stoppedItem.checked, true);
+  assert.equal(stoppedItem.disabled, true);
   item.click({ checked: false });
   assert.deepEqual(toggles, [false]);
 
@@ -61,6 +65,16 @@ test('tray menu shows 监听 checkbox only when voice is configured and toggles 
   assert.ok(offItem);
   assert.equal(offItem.checked, false);
   offItem.click({ checked: true });
+  assert.deepEqual(toggles, [false, true]);
+
+  const disabled = buildTrayMenuTemplate({
+    serviceOn: false, voiceConfigured: true, listenEnabled: false, onToggleListen: (v) => toggles.push(v),
+  });
+  const disabledItem = disabled.find((x) => x.label === '监听');
+  assert.ok(disabledItem);
+  assert.equal(disabledItem.checked, true);
+  assert.equal(disabledItem.enabled, false);
+  disabledItem.click({ checked: false });
   assert.deepEqual(toggles, [false, true]);
 });
 
@@ -102,6 +116,9 @@ test('custom tray menu renders the listening checkbox on the right with a blue c
   assert.doesNotMatch(html, /backdrop-filter/);
   assert.match(html, /<mask id="cutout-check">[\s\S]*stroke="black"/);
   assert.match(html, /fill="currentColor" mask="url\(#cutout-check\)"/);
+  assert.match(html, /\.item:disabled\s*\{[^}]*cursor:\s*default/);
+  assert.match(html, /\.item:disabled \.box\.on\s*\{[^}]*color:\s*#8e8e93/);
+  assert.match(html, /button\.disabled = item\.disabled === true/);
   const rendered = [...html.matchAll(/button\.appendChild\(/g)].length >= 2;
   assert.equal(rendered, true);
 });
@@ -497,6 +514,31 @@ test('MCP servers are configurable in developer options and exposed through the 
   assert.match(agent, /type:\s*'mcp'/);
   assert.match(agent, /【MCP 工具原则】/);
   assert.match(agent, /mcp call <server> <tool>/);
+});
+
+test('repeated messages use a restrained Apple-style shake across app surfaces', () => {
+  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+  const css = read('src/app-menubar.css');
+  const js = read('src/app-menubar.js');
+  const settings = read('src/settings.html');
+  const developer = read('src/developer.html');
+  const indicator = read('src/indicator.html');
+  const confirmToast = read('src/confirm-toast.html');
+  assert.match(css, /@keyframes dsd-repeat-shake[\s\S]*?translateX\(-4px\)[\s\S]*?translateX\(4px\)/);
+  assert.match(css, /prefers-reduced-motion: reduce[\s\S]*?\.dsd-repeat-shake\s*\{\s*animation:\s*none/);
+  assert.match(js, /window\.dsdShakeOnRepeat = function \(el, key, windowMs\)/);
+  assert.match(js, /previous != null && now - previous <=/);
+  assert.match(settings, /showUserNotice[\s\S]*?dsdShakeOnRepeat\(\$\('userNoticeBanner'\)/);
+  assert.match(settings, /state === 'warn'[\s\S]*?dsdShakeOnRepeat\(el, 'voice-check:'/);
+  assert.match(settings, /voice-fail:' \+ reason/);
+  assert.match(settings, /pre\.appendChild\(el\);[\s\S]*?dsdShakeOnRepeat\(el, 'log:'/);
+  assert.match(settings, /isListeningToggleLog = \/监听\(\?:已启动\|已关闭\|已恢复\)\//);
+  assert.match(settings, /!isListeningToggleLog && typeof window\.dsdShakeOnRepeat === 'function'/);
+  assert.match(developer, /dsdShakeOnRepeat\(\$\('saveStatus'\), 'save-error:'/);
+  assert.match(indicator, /#bubble\.shake\s*\{\s*animation:\s*dsd-repeat-shake/);
+  assert.match(indicator, /lastBubbleShown\.key === key/);
+  assert.match(confirmToast, /\.toast\.shake\s*\{\s*animation:\s*dsd-repeat-shake/);
+  assert.match(confirmToast, /const repeated = lastStateKey === key/);
 });
 
 test('custom app menu bar uses the shared rounded hover style and replaces the native Windows bar', () => {

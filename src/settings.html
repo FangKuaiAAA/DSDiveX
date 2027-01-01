@@ -923,6 +923,9 @@
     $('userNoticeTitle').textContent = notice.title || 'DSDiveX 提示';
     $('userNoticeMessage').textContent = notice.message;
     $('userNoticeBanner').hidden = false;
+    if (typeof window.dsdShakeOnRepeat === 'function') {
+      window.dsdShakeOnRepeat($('userNoticeBanner'), 'notice:' + ($('userNoticeTitle').textContent || '') + ':' + notice.message, 2200);
+    }
     if (userNoticeTimer) clearTimeout(userNoticeTimer);
     userNoticeTimer = setTimeout(hideUserNotice, 12000);
   }
@@ -1386,6 +1389,9 @@
     if (!el) return;
     el.textContent = text;
     el.className = state || '';
+    if (state === 'warn' && typeof window.dsdShakeOnRepeat === 'function') {
+      window.dsdShakeOnRepeat(el, 'voice-check:' + id + ':' + text, 1800);
+    }
   }
   function resetSpeakerEnrollmentChecks() {
     setSpeakerEnrollmentCheck('vpVolume', '音量：待检测', '');
@@ -1487,6 +1493,9 @@
         content_mismatch: '识别内容与提示句不一致，请按原句重新朗读',
       };
       $('speakerEnrollTitle').textContent = titles[reason] || '本句未通过质量检查，请再说一次';
+      if (typeof window.dsdShakeOnRepeat === 'function') {
+        window.dsdShakeOnRepeat($('speakerEnrollTitle'), 'voice-fail:' + reason, 1800);
+      }
       $('speakerEnrollPhrase').textContent = '“' + (speakerEnrollmentState.phrases[count] || '') + '”';
       setVoiceprintProgress(count, count);
       return;
@@ -1531,6 +1540,9 @@
     if (!result || !result.ok) {
       $('startSpeakerEnrollBtn').disabled = false;
       $('speakerEnrollTitle').textContent = (result && result.error) || '无法开始增强识别';
+      if (typeof window.dsdShakeOnRepeat === 'function') {
+        window.dsdShakeOnRepeat($('speakerEnrollTitle'), 'voice-start-error:' + $('speakerEnrollTitle').textContent, 1800);
+      }
       $('speakerStatus').textContent = (result && result.error) || '无法开始增强识别';
       $('speakerStatus').style.color = '#ffb340';
     }
@@ -1801,6 +1813,11 @@
     el.textContent = l.msg;
     const pre = $('log');
     pre.appendChild(el);
+    // 监听开关本身是高频常规操作，其状态日志不晃动，避免底部日志区连续抖动。
+    const isListeningToggleLog = /监听(?:已启动|已关闭|已恢复)/.test(String(l.msg || ''));
+    if (!isListeningToggleLog && typeof window.dsdShakeOnRepeat === 'function') {
+      window.dsdShakeOnRepeat(el, 'log:' + l.msg, 1600);
+    }
     while (pre.children.length > 300) pre.removeChild(pre.firstChild);
     pre.scrollTop = pre.scrollHeight;
   }

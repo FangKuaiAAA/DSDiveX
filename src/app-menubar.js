@@ -1,6 +1,28 @@
 (function () {
   'use strict';
 
+  const recentMessages = new Map();
+  window.dsdShake = function (el) {
+    if (!el) return false;
+    el.classList.remove('dsd-repeat-shake');
+    void el.offsetWidth;
+    el.classList.add('dsd-repeat-shake');
+    el.addEventListener('animationend', () => el.classList.remove('dsd-repeat-shake'), { once: true });
+    return true;
+  };
+  window.dsdShakeOnRepeat = function (el, key, windowMs) {
+    if (!el) return false;
+    const now = performance.now();
+    const name = String(key == null ? (el.textContent || '') : key);
+    const previous = recentMessages.get(name);
+    recentMessages.set(name, now);
+    if (recentMessages.size > 256) {
+      for (const [oldKey, oldAt] of recentMessages) if (now - oldAt > 60000) recentMessages.delete(oldKey);
+    }
+    if (previous != null && now - previous <= (Number(windowMs) || 1800)) return window.dsdShake(el);
+    return false;
+  };
+
   const GROUPS = [
     {
       id: 'file', label: '文件', items: [

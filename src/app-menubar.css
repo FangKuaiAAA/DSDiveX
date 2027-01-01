@@ -7,6 +7,19 @@
   --dsd-menu-active: rgba(255, 255, 255, .11);
 }
 
+@keyframes dsd-repeat-shake {
+  0%, 100% { transform: translateX(0); }
+  18% { transform: translateX(-4px); }
+  36% { transform: translateX(4px); }
+  54% { transform: translateX(-3px); }
+  72% { transform: translateX(2px); }
+  88% { transform: translateX(-1px); }
+}
+.dsd-repeat-shake { animation: dsd-repeat-shake .42s cubic-bezier(.36, .07, .19, .97) both; }
+@media (prefers-reduced-motion: reduce) {
+  .dsd-repeat-shake { animation: none; }
+}
+
 html {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, .18) transparent;

@@ -408,6 +408,7 @@
       }, 1500);
     } catch (error) {
       $('saveStatus').textContent = '保存失败：' + String(error && error.message || error);
+      if (typeof window.dsdShakeOnRepeat === 'function') window.dsdShakeOnRepeat($('saveStatus'), 'save-error:' + $('saveStatus').textContent, 1800);
     } finally {
       $('saveBtn').disabled = false;
     }

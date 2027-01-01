@@ -1569,6 +1569,7 @@ function setupIpc() {
     const action = String(id || '');
     // “监听”开关是持续操作的复选项：切换后保持菜单打开，实时显示最新勾选状态。
     if (action === 'listen') {
+      if (!serviceOn) return;
       Promise.resolve(setVoiceListening(cfg.listenEnabled === false)).catch((e) => console.error('[tray] listen action failed', e));
       return;
     }

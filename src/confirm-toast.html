@@ -68,8 +68,18 @@
   .allow { border-color: transparent; background: var(--accent); color: #fff; }
   .allow:hover, .allow:focus-visible { border-color: transparent; background: var(--accent-hover); color: #fff; }
   .allow:active { background: #0078e8; }
+  .toast.shake { animation: dsd-repeat-shake .42s cubic-bezier(.36, .07, .19, .97) both; }
+  @keyframes dsd-repeat-shake {
+    0%, 100% { transform: translateX(0); }
+    18% { transform: translateX(-4px); }
+    36% { transform: translateX(4px); }
+    54% { transform: translateX(-3px); }
+    72% { transform: translateX(2px); }
+    88% { transform: translateX(-1px); }
+  }
   @media (prefers-reduced-motion: reduce) {
     button { transition: background-color .12s ease, color .12s ease; }
+    .toast.shake { animation: none; }
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
     .toast { background: #141923; border-color: #4a5363; }
@@ -94,6 +104,8 @@
 </section>
 <script>
   let currentId = '';
+  let lastStateKey = '';
+  let lastStateAt = 0;
   const toast = document.getElementById('toast');
   const title = document.getElementById('title');
   const detail = document.getElementById('detail');
@@ -104,12 +116,23 @@
 
   function render(state) {
     if (!state) return;
+    const key = String(state.id || '') + '|' + String(state.title || '') + '|' + String(state.prompt || '');
+    const now = performance.now();
+    const repeated = lastStateKey === key && now - lastStateAt <= 1800;
+    lastStateKey = key;
+    lastStateAt = now;
     currentId = String(state.id || '');
     title.textContent = state.title || 'DSDiveX 需要你的确认';
     prompt.textContent = state.prompt || '任务正在等待你的决定';
     detail.textContent = state.detail || '';
     detail.hidden = !state.detail;
     allowBtn.disabled = openBtn.disabled = denyBtn.disabled = false;
+    if (repeated) {
+      toast.classList.remove('shake');
+      void toast.offsetWidth;
+      toast.classList.add('shake');
+      toast.addEventListener('animationend', () => toast.classList.remove('shake'), { once: true });
+    }
     requestAnimationFrame(() => requestAnimationFrame(() => window.confirmToastApi.ready()));
   }
   function act(action) {
