@@ -1,23 +1,30 @@
 # Download the Windows local ASR model package contents (Qwen3-ASR-0.6B GGUF + mmproj + Silero VAD).
-# Layout (same as the macOS model pack, consumed by lib/voice.js and main.js):
-#   %USERPROFILE%\Documents\DSDiveXMODLE\models\qwen3-asr\Qwen3-ASR-0.6B-Q8_0.gguf
-#   %USERPROFILE%\Documents\DSDiveXMODLE\models\qwen3-asr\mmproj-Qwen3-ASR-0.6B-Q8_0.gguf
-#   %USERPROFILE%\Documents\DSDiveXMODLE\models\silero_vad.onnx
+# Layout (consumed by lib/voice.js and main.js):
+#   <程序目录>\DSDiveXModel\qwen3-asr\Qwen3-ASR-0.6B-Q8_0.gguf
+#   <程序目录>\DSDiveXModel\qwen3-asr\mmproj-Qwen3-ASR-0.6B-Q8_0.gguf
+#   <程序目录>\DSDiveXModel\silero_vad.onnx
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1 -Endpoint https://huggingface.co -Quant BF16
 #   powershell -ExecutionPolicy Bypass -File scripts\get_models_win.ps1 -Proxy http://127.0.0.1:7890   # use a local proxy (or set HTTPS_PROXY)
 param(
   [string]$Endpoint = "https://hf-mirror.com",
-  [string]$Dir = (Join-Path $env:USERPROFILE "Documents\DSDiveXMODLE\models"),
+  [string]$Dir = "",
   [ValidateSet("Q8_0", "BF16")]
   [string]$Quant = "Q8_0",
   [string]$VadUrl = "",
   [string]$Proxy = $env:HTTPS_PROXY,
+  [switch]$WithSpeakerModel,
+  [string]$SpeakerModelUrl = "",
   [switch]$Force
 )
 $ErrorActionPreference = "Stop"
+$Root = Split-Path -Parent $PSScriptRoot
+if (-not $Dir) { $Dir = Join-Path $Root "DSDiveXModel" }
 if (-not $VadUrl) { $VadUrl = $Endpoint.TrimEnd('/') + "/onnx-community/silero-vad/resolve/main/onnx/model.onnx" }
+if ($WithSpeakerModel -and -not $SpeakerModelUrl) {
+  $SpeakerModelUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+}
 $repo = "ggml-org/Qwen3-ASR-0.6B-GGUF"
 $asrDir = Join-Path $Dir "qwen3-asr"
 New-Item -ItemType Directory -Force -Path $asrDir | Out-Null
@@ -55,6 +62,11 @@ if (-not (Test-Path $vadPath) -or $Force) {
   Get-File $VadUrl $vadPath
 } else {
   Write-Host "[skip] $vadPath"
+}
+
+if ($WithSpeakerModel) {
+  $speakerPath = Join-Path $Dir "speaker-embedding.onnx"
+  Get-File $SpeakerModelUrl $speakerPath
 }
 
 Write-Host ""

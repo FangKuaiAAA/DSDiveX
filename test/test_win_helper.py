@@ -191,6 +191,14 @@ class InputSafetyTests(unittest.TestCase):
         self.write.assert_not_called()
         self.tap.assert_not_called()
 
+    def test_clipboard_failure_falls_back_to_unicode(self):
+        with patch.object(h, "_ensure_vm_input_grab", return_value=False), \
+             patch.object(h, "_paste_text", return_value=False):
+            result = h.do_type({"text": "No. 1"}, ())
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["method"], "unicode")
+        self.unicode.assert_called_once_with("No. 1")
+
     def test_focus_or_clipboard_changed_before_paste(self):
         self.u.GetForegroundWindow.side_effect = [15, 16]
         self.assertFalse(h._paste_text("test"))
@@ -222,6 +230,48 @@ class InputSafetyTests(unittest.TestCase):
                 with patch.object(h, "front_info", return_value=({"pid": pid}, hwnd)):
                     self.assertEqual(h.do_axact({"ref": "e1", "act": "focus"})["error"], "stale_ref")
         el.SetFocus.assert_not_called()
+
+
+class VmInputTests(unittest.TestCase):
+    def test_mouse_move_uses_absolute_sendinput_events(self):
+        with patch.object(h, "primary_size", return_value=(1920, 1080)), \
+             patch.object(h.user32, "GetCursorPos", return_value=1), \
+             patch.object(h, "_send_inputs", return_value=1) as send, \
+             patch.object(h.time, "sleep"):
+            self.assertTrue(h._mouse_move_to(1919, 1079, steps=4, step_ms=0))
+        self.assertEqual(send.call_count, 4)
+        inp = send.call_args_list[-1].args[0][0]
+        self.assertEqual(inp.u.mi.dwFlags, h.MOUSEEVENTF_MOVE | h.MOUSEEVENTF_ABSOLUTE)
+        self.assertEqual((inp.u.mi.dx, inp.u.mi.dy), (65535, 65535))
+
+    def test_click_moves_grabs_vm_and_sends_button_events(self):
+        flags = []
+
+        def send(arr):
+            flags.extend(x.u.mi.dwFlags for x in arr)
+            return len(arr)
+
+        with patch.object(h, "_mouse_move_to", return_value=True) as move, \
+             patch.object(h, "_ensure_vm_input_grab", return_value=True) as grab, \
+             patch.object(h, "_send_inputs", side_effect=send), \
+             patch.object(h.time, "sleep"):
+            self.assertTrue(h._mouse_click(320, 480))
+        move.assert_called_once_with(320, 480)
+        grab.assert_called_once_with(320, 480)
+        self.assertEqual(flags, [h.MOUSEEVENTF_LEFTDOWN, h.MOUSEEVENTF_LEFTUP])
+
+    def test_vmware_console_grab_uses_ctrl_g(self):
+        with patch.object(h, "_is_vmware_console_point", return_value=True), \
+             patch.object(h, "_tap_key", return_value=True) as tap:
+            self.assertTrue(h._ensure_vm_input_grab(320, 480))
+        tap.assert_called_once_with(ord("G"), [0x11])
+
+    def test_vmware_axtree_does_not_expose_host_shell_controls(self):
+        with patch.object(h, "front_info", return_value=({"name": "VMware Workstation", "bundle": "vmware", "pid": 7}, 123)), \
+             patch.object(h, "_win_title", return_value="Windows 10 x64 - VMware Workstation"):
+            result = h.do_axtree({})
+        self.assertTrue(result["vm"])
+        self.assertIn("guest 内部控件树不可用", result["lines"][0])
 
 
 class ActivityTests(unittest.TestCase):
@@ -263,6 +313,19 @@ class ActivityTests(unittest.TestCase):
             self.assertEqual((result["status"], result["source"]), ("confirmed", source))
         self.assertEqual(h.wait_for_change({"stable_ms": 900, "max_ms": 30}, base)["status"], "animating")
 
+    def test_min_duration_prevents_confirming_before_navigation_can_paint(self):
+        base = h._snapshot_seqs()
+        h._bump("visual")
+        result = h.wait_for_change({"min_ms": 45, "stable_ms": 0, "max_ms": 120}, base)
+        self.assertEqual(result["status"], "confirmed")
+        self.assertGreaterEqual(result["elapsed_ms"], 40)
+
+    def test_vmware_visual_only_wait_ignores_host_ax_noise(self):
+        base = h._snapshot_seqs()
+        h._bump("ax")
+        result = h.wait_for_change({"nochange_ms": 20}, base, visual_only=True)
+        self.assertEqual((result["status"], result["source"]), ("no_change", "none"))
+
     def test_event_wakes_waiter(self):
         base = h._snapshot_seqs()
         timer = threading.Timer(0.02, h._bump, ("visual",))
@@ -290,6 +353,75 @@ class ActivityTests(unittest.TestCase):
         with h._ax_busy:
             self.assertEqual(h.do_axact({"ref": "e1"})["error"], "uia_busy")
         self.assertEqual(h.do_axact({"ref": "unknown"})["error"], "stale_ref")
+
+
+class DesktopTests(unittest.TestCase):
+    def test_known_folders_use_current_shell_locations(self):
+        folders = h.known_folders()
+        self.assertTrue(folders)
+        for name, value in folders.items():
+            with self.subTest(name=name):
+                self.assertTrue(os.path.isabs(value), value)
+
+    def test_element_at_maps_normalized_point_to_uia_control(self):
+        element = Mock()
+        element.CurrentName = "保存"
+        element.CurrentAutomationId = "saveBtn"
+        element.CurrentClassName = "Button"
+        element.CurrentControlType = 50000
+        uia = Mock()
+        uia.ElementFromPoint.return_value = element
+        with patch.object(h, "primary_size", return_value=(1920, 1080)), patch.object(h, "_uia", return_value=uia):
+            result = h.do_element_at({"x": 500, "y": 500})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["name"], "保存")
+        self.assertEqual(result["automation_id"], "saveBtn")
+        self.assertEqual(result["control_type"], "Button")
+        point = uia.ElementFromPoint.call_args.args[0]
+        self.assertEqual((point.x, point.y), (960, 540))
+
+    def test_axinfo_exposes_control_name_for_destructive_action_guard(self):
+        element = Mock()
+        element.CurrentName = "删除"
+        element.CurrentAutomationId = "DeleteButton"
+        element.CurrentControlType = 50000
+        old = h._ax_store
+        h._ax_store = {"e1": (0, 0, element)}
+        try:
+            result = h.do_axinfo({"ref": "e1"})
+        finally:
+            h._ax_store = old
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["name"], "删除")
+
+    def test_desktop_actions_use_native_windows_shortcuts(self):
+        expected = {
+            "show": (ord("D"), [0x5B]),
+            "taskview": (0x09, [0x5B]),
+            "next": (0x27, [0x5B, 0x11]),
+            "prev": (0x25, [0x5B, 0x11]),
+            "new": (ord("D"), [0x5B, 0x11]),
+            "close": (0x73, [0x5B, 0x11]),
+            "maximize": (0x26, [0x5B]),
+            "restoredown": (0x28, [0x5B]),
+            "snapleft": (0x25, [0x5B]),
+            "snapright": (0x27, [0x5B]),
+            "minimizeall": (ord("M"), [0x5B]),
+            "restoreall": (ord("M"), [0x5B, 0x10]),
+        }
+        with patch.object(h, "_tap_key", return_value=True) as tap:
+            for action, (vk, mods) in expected.items():
+                with self.subTest(action=action):
+                    tap.reset_mock()
+                    result = h.do_desktop({"action": action})
+                    self.assertTrue(result["ok"])
+                    self.assertEqual(result["action"], action)
+                    tap.assert_called_once_with(vk, mods)
+
+    def test_desktop_rejects_unknown_and_reports_input_failure(self):
+        self.assertEqual(h.do_desktop({"action": "bogus"})["error"], "unknown_desktop_action")
+        with patch.object(h, "_tap_key", return_value=False):
+            self.assertEqual(h.do_desktop({"action": "show"})["error"], "input_failed")
 
 
 @unittest.skipUnless(os.getenv("DSD_TEST_WIN_LIVE") == "1", "opt-in live Windows checks")

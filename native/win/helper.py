@@ -1040,6 +1040,7 @@ MOUSEEVENTF_LEFTUP = 0x0004
 MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_ABSOLUTE = 0x8000
 
 
 def _send_inputs(arr):
@@ -1064,16 +1065,95 @@ def _key_input(vk=0, scan=0, flags=0):
     return inp
 
 
+def _is_vmware_info(front, hwnd):
+    """Whether a foreground snapshot belongs to the host VMware console."""
+    base = str((front or {}).get("bundle") or "").lower()
+    cls = (_win_class(hwnd) or "").lower() if hwnd else ""
+    return base in ("vmware", "vmware-vmx") or cls in ("vmuiframe", "mksembedded")
+
+
+def _is_vmware_foreground():
+    front, hwnd = front_info()
+    return _is_vmware_info(front, hwnd)
+
+
+def _is_vmware_console_point(x, y):
+    """True only when the host point lies inside VMware's guest-console child."""
+    try:
+        hwnd = user32.WindowFromPoint(wt.POINT(int(round(x)), int(round(y))))
+        seen = set()
+        for _ in range(10):
+            if not hwnd or hwnd in seen:
+                break
+            cls = (_win_class(hwnd) or "").lower()
+            if cls == "mksembedded":
+                return True
+            if cls == "vmuiframe":
+                return False
+            seen.add(hwnd)
+            hwnd = user32.GetAncestor(hwnd, 1)  # GA_PARENT
+    except Exception:
+        pass
+    return False
+
+
+def _ensure_vm_input_grab(x=None, y=None):
+    """Send VMware's Ctrl+G grab chord when the cursor is over the guest console."""
+    if x is None or y is None:
+        cur = wt.POINT()
+        if not user32.GetCursorPos(ctypes.byref(cur)):
+            return False
+        x, y = cur.x, cur.y
+    if not _is_vmware_console_point(x, y):
+        return False
+    return bool(_tap_key(ord("G"), [0x11]))
+
+
+def _mouse_move_to(x, y, steps=4, step_ms=18):
+    """Move with real SendInput events so VMware forwards motion into the guest.
+
+    SetCursorPos alone teleports the host pointer without generating the motion
+    stream that a grabbed VMware console consumes. Absolute SendInput events
+    work for ordinary host windows and also wake VMware's pointer integration.
+    """
+    sw, sh = primary_size()
+    x = max(0.0, min(float(sw - 1), float(x)))
+    y = max(0.0, min(float(sh - 1), float(y)))
+    cur = wt.POINT()
+    if user32.GetCursorPos(ctypes.byref(cur)):
+        start_x, start_y = float(cur.x), float(cur.y)
+    else:
+        start_x, start_y = x, y
+    n = max(1, min(12, int(steps or 4)))
+    sent = 0
+    for i in range(1, n + 1):
+        t = i / float(n)
+        tx = start_x + (x - start_x) * t
+        ty = start_y + (y - start_y) * t
+        nx = int(round(tx * 65535.0 / max(1, sw - 1)))
+        ny = int(round(ty * 65535.0 / max(1, sh - 1)))
+        sent += _send_inputs([_mouse_input(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, nx, ny)])
+        if i < n and step_ms > 0:
+            time.sleep(float(step_ms) / 1000.0)
+    return sent == n
+
+
 def _mouse_click(x, y, button=1, clicks=1):
-    user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.02)
+    if not _mouse_move_to(x, y):
+        return False
+    time.sleep(0.025)
+    grabbed = _ensure_vm_input_grab(x, y)
+    if grabbed:
+        time.sleep(0.055)
     down = MOUSEEVENTF_RIGHTDOWN if button == 2 else MOUSEEVENTF_LEFTDOWN
     up = MOUSEEVENTF_RIGHTUP if button == 2 else MOUSEEVENTF_LEFTUP
     n = max(1, min(3, int(clicks or 1)))
     for i in range(n):
-        _send_inputs([_mouse_input(down)])
+        if _send_inputs([_mouse_input(down)]) != 1:
+            return False
         time.sleep(0.02)
-        _send_inputs([_mouse_input(up)])
+        if _send_inputs([_mouse_input(up)]) != 1:
+            return False
         if i < n - 1:
             time.sleep(0.06)
     return True
@@ -1082,27 +1162,41 @@ def _mouse_click(x, y, button=1, clicks=1):
 def _mouse_drag(x1, y1, x2, y2, steps=5, ms=40):
     steps = max(1, min(30, int(steps or 5)))
     total_ms = max(10, min(1000, int(ms or 40)))
-    user32.SetCursorPos(int(x1), int(y1))
-    time.sleep(0.03)
-    _send_inputs([_mouse_input(MOUSEEVENTF_LEFTDOWN)])
+    if not _mouse_move_to(x1, y1):
+        return False
+    time.sleep(0.025)
+    grabbed = _ensure_vm_input_grab(x1, y1)
+    if grabbed:
+        time.sleep(0.055)
+    if _send_inputs([_mouse_input(MOUSEEVENTF_LEFTDOWN)]) != 1:
+        return False
     per = total_ms / float(steps) / 1000.0
     for i in range(1, steps + 1):
         t = i / float(steps)
-        user32.SetCursorPos(int(round(x1 + (x2 - x1) * t)), int(round(y1 + (y2 - y1) * t)))
+        tx = x1 + (x2 - x1) * t
+        ty = y1 + (y2 - y1) * t
+        if not _mouse_move_to(tx, ty, steps=1, step_ms=0):
+            try:
+                _send_inputs([_mouse_input(MOUSEEVENTF_LEFTUP)])
+            except Exception:
+                pass
+            return False
         time.sleep(per)
     time.sleep(0.02)
-    _send_inputs([_mouse_input(MOUSEEVENTF_LEFTUP)])
-    return True
+    return _send_inputs([_mouse_input(MOUSEEVENTF_LEFTUP)]) == 1
 
 
 def _mouse_scroll(x, y, direction="down", count=3, px_per_notch=45):
-    user32.SetCursorPos(int(x), int(y))
-    time.sleep(0.02)
+    if not _mouse_move_to(x, y):
+        return False
+    time.sleep(0.025)
+    grabbed = _ensure_vm_input_grab(x, y)
+    if grabbed:
+        time.sleep(0.055)
     n = max(1, min(10, int(count or 3)))
     # one count == one wheel notch (120); direction down => negative delta
     delta = -120 * n if direction != "up" else 120 * n
-    _send_inputs([_mouse_input(MOUSEEVENTF_WHEEL, data=ctypes.c_int(delta).value)])
-    return True
+    return _send_inputs([_mouse_input(MOUSEEVENTF_WHEEL, data=ctypes.c_int(delta).value)]) == 1
 
 
 VK = {
@@ -1782,7 +1876,7 @@ def _win_event_thread():
         user32.DispatchMessageW(ctypes.byref(msg))
 
 
-def wait_for_change(spec, base):
+def wait_for_change(spec, base, visual_only=False):
     spec = spec or {}
     try:
         max_ms = max(30, min(3000, int(spec.get("max_ms", 400))))
@@ -1796,6 +1890,10 @@ def wait_for_change(spec, base):
         nochange_ms = max(20, min(2000, int(spec.get("nochange_ms", 200))))
     except Exception:
         nochange_ms = 200
+    try:
+        min_ms = max(0, min(max_ms, int(spec.get("min_ms", 0))))
+    except Exception:
+        min_ms = 0
     nochange_ms = min(nochange_ms, max_ms)
     _watch_frames(max_ms / 1000.0)
     t0 = time.monotonic()
@@ -1808,20 +1906,25 @@ def wait_for_change(spec, base):
         cur = _snapshot_seqs()
         now = time.monotonic()
         if cur != last_seen:
-            src = "visual" if cur[0] != last_seen[0] else ("ax" if cur[1] != last_seen[1] else "app")
-            last_src = src
-            if first_t is None:
-                first_t = now
-                first_src = src
-            last_t = now
+            src = "none"
+            if cur[0] != last_seen[0]:
+                src = "visual"
+            elif not visual_only:
+                src = "ax" if cur[1] != last_seen[1] else "app"
+            if src != "none":
+                last_src = src
+                if first_t is None:
+                    first_t = now
+                    first_src = src
+                last_t = now
             last_seen = cur
         elapsed = (now - t0) * 1000.0
         if first_t is not None:
             since_last = (now - last_t) * 1000.0
-            if since_last >= stable_ms:
+            if elapsed >= min_ms and since_last >= stable_ms:
                 return {"ok": True, "status": "confirmed", "source": last_src if last_src != "none" else first_src,
                         "elapsed_ms": int(round(elapsed)), "changed": True}
-        elif elapsed >= nochange_ms:
+        elif elapsed >= max(nochange_ms, min_ms):
             return {"ok": True, "status": "no_change", "source": "none", "elapsed_ms": int(round(elapsed)), "changed": False}
         if elapsed >= max_ms:
             if first_t is not None:
@@ -1829,7 +1932,10 @@ def wait_for_change(spec, base):
             return {"ok": True, "status": "no_change", "source": "none", "elapsed_ms": int(round(elapsed)), "changed": False}
         # Sleep to the next deadline. Recheck under the lock so an event between
         # reading the counters and going to sleep cannot be lost.
-        deadline = last_t + stable_ms / 1000.0 if first_t is not None else t0 + nochange_ms / 1000.0
+        if first_t is not None:
+            deadline = max(last_t + stable_ms / 1000.0, t0 + min_ms / 1000.0)
+        else:
+            deadline = t0 + max(nochange_ms, min_ms) / 1000.0
         with _seq_changed:
             if (frame_seq, ax_seq, ws_seq) == cur:
                 _seq_changed.wait(min(deadline, t0 + max_ms / 1000.0) - time.monotonic())
@@ -1923,6 +2029,15 @@ def _do_axtree_inner():
     if not fhwnd:
         return {"ok": True, "app": app, "pid": pid_num, "title": "", "lines": ["（未取到焦点窗口）"]}
     title = _win_title(fhwnd)
+    if _is_vmware_info(front, fhwnd):
+        return {
+            "ok": True, "app": app, "pid": pid_num, "title": title, "vm": True,
+            "lines": [
+                "（前台是 VMware Workstation 虚拟机窗口；宿主机控件树只包含 VMware 外壳，"
+                "guest 内部控件树不可用。请只看截图，用 c/dc/r/d/s/key/hotkey/type 操作 guest，"
+                "不要使用 press/set/focus 或 open/win/dock/finder/spotlight/control_center。）"
+            ],
+        }
     sw, sh = primary_size()
     try:
         uia = _uia()
@@ -2021,6 +2136,22 @@ def do_axact(obj):
         _ax_busy.release()
 
 
+def do_axinfo(obj):
+    ref = str(obj.get("ref") or "").lower()
+    entry = _ax_store.get(ref)
+    if entry is None:
+        return {"ok": False, "error": "stale_ref"}
+    _hwnd, _pid, el = entry
+    try:
+        name = _safe(lambda: el.CurrentName, "") or ""
+        aid = _safe(lambda: el.CurrentAutomationId, "") or ""
+        ct = int(_safe(lambda: el.CurrentControlType, 0) or 0)
+        return {"ok": True, "name": str(name)[:160], "automation_id": str(aid)[:120],
+                "control_type": CTRL_TYPE_NAMES.get(ct, "Custom")}
+    except Exception as e:
+        return {"ok": False, "error": "axinfo_failed: %s" % e}
+
+
 def _do_axact_inner(obj):
     ref = str(obj.get("ref") or "").lower()
     act = str(obj.get("act") or "press").lower()
@@ -2065,6 +2196,47 @@ def _do_axact_inner(obj):
         return {"ok": True, "code": 0}
     except Exception as e:
         return {"ok": False, "error": "axact_failed: %s" % e}
+
+
+def do_element_at(obj):
+    if not _ax_busy.acquire(timeout=1.5):
+        return {"ok": False, "error": "uia_busy"}
+    try:
+        return _do_element_at_inner(obj)
+    finally:
+        _ax_busy.release()
+
+
+def _do_element_at_inner(obj):
+    """Resolve the UIA control under a 0-1000 normalized screen point.
+
+    Agent uses this only as a safety preflight for mouse clicks: buttons such as
+    Save / Export / Overwrite / Delete can then pause for explicit user approval
+    before any input is sent. Custom-drawn canvases may return no element.
+    """
+    try:
+        sw, sh = primary_size()
+        nx = max(0.0, min(1000.0, float(obj.get("x") or 0)))
+        ny = max(0.0, min(1000.0, float(obj.get("y") or 0)))
+        point = wt.POINT(int(round(nx / 1000.0 * sw)), int(round(ny / 1000.0 * sh)))
+        uia = _uia()
+        el = _safe(lambda: uia.ElementFromPoint(point))
+        if el is None:
+            return {"ok": False, "error": "element_not_found"}
+        name = _safe(lambda: el.CurrentName, "") or ""
+        aid = _safe(lambda: el.CurrentAutomationId, "") or ""
+        cls = _safe(lambda: el.CurrentClassName, "") or ""
+        ct = int(_safe(lambda: el.CurrentControlType, 0) or 0)
+        return {
+            "ok": True,
+            "name": str(name)[:160],
+            "automation_id": str(aid)[:120],
+            "class_name": str(cls)[:120],
+            "control_type": CTRL_TYPE_NAMES.get(ct, "Custom"),
+            "pixel": [point.x, point.y],
+        }
+    except Exception as e:
+        return {"ok": False, "error": "element_at_failed: %s" % e}
 
 
 # ---------------------------------------------------------------------------
@@ -2134,7 +2306,7 @@ def _with_wait(obj, base, res):
     if w is None:
         return res
     spec = w if isinstance(w, dict) else {}
-    res["wait"] = wait_for_change(spec, base)
+    res["wait"] = wait_for_change(spec, base, visual_only=_is_vmware_foreground())
     return res
 
 
@@ -2159,6 +2331,49 @@ def do_info(obj):
     }
 
 
+def known_folders():
+    """Return current Windows shell folders (honours OneDrive Known Folder Move)."""
+    result = {}
+    names = {
+        "documents": "Personal",
+        "desktop": "Desktop",
+        "downloads": "{374DE290-123F-4565-9164-39C4925E467B}",
+        "pictures": "My Pictures",
+        "videos": "My Video",
+    }
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as key:
+            for out_name, reg_name in names.items():
+                try:
+                    raw, _kind = winreg.QueryValueEx(key, reg_name)
+                    value = os.path.expandvars(str(raw or "")).strip()
+                    if value:
+                        result[out_name] = os.path.normpath(value)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    # Fallback to Shell CSIDLs for core folders when a registry value is absent.
+    for out_name, csidl in (("documents", 5), ("desktop", 0x10), ("pictures", 0x27)):
+        if result.get(out_name):
+            continue
+        try:
+            buf = ctypes.create_unicode_buffer(32768)
+            hr = ctypes.windll.shell32.SHGetFolderPathW(None, csidl | 0x8000, None, 0, buf)
+            if hr == 0 and buf.value:
+                result[out_name] = os.path.normpath(buf.value)
+        except Exception:
+            pass
+    for env_name in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"):
+        value = os.environ.get(env_name, "").strip()
+        if value:
+            result["onedrive"] = os.path.normpath(value)
+            break
+    return result
+
+
 def do_sysinfo(_obj):
     front, _fh = front_info()
     sw, sh = primary_size()
@@ -2178,7 +2393,11 @@ def do_sysinfo(_obj):
         item["menubar"] = False
         running.append(item)
     inst = [{"name": a["name"], "bundle": a.get("alias", a.get("bundle", ""))} for a in installed_apps()]
-    return {"ok": True, "front": front, "installed": inst, "running": running, "windows": windows}
+    return {
+        "ok": True, "front": front, "vm_console": _is_vmware_info(front, _fh),
+        "installed": inst, "running": running, "windows": windows,
+        "known_folders": known_folders(),
+    }
 
 
 def do_open_finder(obj):
@@ -2575,12 +2794,52 @@ def do_control_center(obj):
             "elapsed_ms": int(round((time.time() - t0) * 1000))}
 
 
+DESKTOP_ACTIONS = {
+    # action: (base virtual key, modifier virtual keys)
+    "show": (ord("D"), [0x5B]),             # Win+D: toggle Show Desktop
+    "taskview": (0x09, [0x5B]),             # Win+Tab: Task View
+    "next": (0x27, [0x5B, 0x11]),           # Win+Ctrl+Right
+    "prev": (0x25, [0x5B, 0x11]),           # Win+Ctrl+Left
+    "new": (ord("D"), [0x5B, 0x11]),        # Win+Ctrl+D
+    "close": (0x73, [0x5B, 0x11]),          # Win+Ctrl+F4
+    "maximize": (0x26, [0x5B]),             # Win+Up: maximize active window
+    "restoredown": (0x28, [0x5B]),          # Win+Down: restore/minimize active window
+    "snapleft": (0x25, [0x5B]),             # Win+Left: snap active window left
+    "snapright": (0x27, [0x5B]),            # Win+Right: snap active window right
+    "minimizeall": (ord("M"), [0x5B]),      # Win+M: minimize all windows
+    "restoreall": (ord("M"), [0x5B, 0x10]), # Win+Shift+M: restore minimized windows
+}
+
+
+def do_desktop(obj):
+    """Windows shell / virtual desktop actions via native Win+ shortcuts.
+
+    Keep this semantic layer in the helper instead of asking the model to
+    synthesize Win chords: the key set is stable, focus-safe, and preserves
+    the native DWM Task View / virtual desktop transitions.
+    """
+    action = str(obj.get("action") or "").lower()
+    spec = DESKTOP_ACTIONS.get(action)
+    if not spec:
+        return {"ok": False, "error": "unknown_desktop_action", "action": action}
+    vk, mods = spec
+    t0 = time.time()
+    with _action_lock:
+        ok = _tap_key(vk, mods)
+    if not ok:
+        return {"ok": False, "error": "input_failed", "action": action}
+    return {"ok": True, "action": action, "elapsed_ms": int(round((time.time() - t0) * 1000))}
+
+
 def do_type(obj, base):
     text = str(obj.get("text") or "")
     if not text:
         return {"ok": False, "error": "empty"}
     with _action_lock:
+        _ensure_vm_input_grab()
         method = _paste_text(text, restore=True)
+        if not method and text.isprintable() and _send_unicode_text(text):
+            method = "unicode"
     if not method:
         return {"ok": False, "error": "clipboard_failed"}
     return {"ok": True, "chars": len(text), "method": method, "trusted": True}
@@ -2603,21 +2862,27 @@ def do_click(obj):
     button = int(obj.get("button", 1) or 1)
     clicks = int(obj.get("clicks", 1) or 1)
     with _action_lock:
-        _mouse_click(x, y, button, clicks)
+        ok = _mouse_click(x, y, button, clicks)
+    if not ok:
+        return {"ok": False, "error": "mouse_input_failed"}
     return {"ok": True, "trusted": True, "clicks": max(1, min(3, clicks))}
 
 
 def do_drag(obj):
     with _action_lock:
-        _mouse_drag(float(obj.get("x1", 0)), float(obj.get("y1", 0)), float(obj.get("x2", 0)), float(obj.get("y2", 0)),
-                    int(obj.get("steps", 5) or 5), int(obj.get("ms", 40) or 40))
+        ok = _mouse_drag(float(obj.get("x1", 0)), float(obj.get("y1", 0)), float(obj.get("x2", 0)), float(obj.get("y2", 0)),
+                         int(obj.get("steps", 5) or 5), int(obj.get("ms", 40) or 40))
+    if not ok:
+        return {"ok": False, "error": "mouse_input_failed"}
     return {"ok": True, "trusted": True}
 
 
 def do_scroll(obj):
     with _action_lock:
-        _mouse_scroll(float(obj.get("x", 0)), float(obj.get("y", 0)), str(obj.get("dir") or "down"),
-                      int(obj.get("count", 3) or 3), float(obj.get("px_per_notch", 45) or 45))
+        ok = _mouse_scroll(float(obj.get("x", 0)), float(obj.get("y", 0)), str(obj.get("dir") or "down"),
+                           int(obj.get("count", 3) or 3), float(obj.get("px_per_notch", 45) or 45))
+    if not ok:
+        return {"ok": False, "error": "mouse_input_failed"}
     return {"ok": True, "trusted": True}
 
 
@@ -2699,9 +2964,14 @@ def handle_line(line):
             elif cmd == "status":
                 res = {"ok": True, "frame_seq": frame_seq, "ax_seq": ax_seq, "ws_seq": ws_seq, "frame_ready": frame_ready}
             elif cmd == "wait_ui":
-                res = wait_for_change(obj.get("wait"), _wait_ui_base(obj, base))
+                res = wait_for_change(obj.get("wait"), _wait_ui_base(obj, base),
+                                      visual_only=_is_vmware_foreground())
             elif cmd == "axtree":
                 res = do_axtree(obj)
+            elif cmd == "element_at":
+                res = do_element_at(obj)
+            elif cmd == "axinfo":
+                res = do_axinfo(obj)
             elif cmd == "axact":
                 with _action_lock:
                     res = do_axact(obj)
@@ -2734,6 +3004,8 @@ def handle_line(line):
                 res = do_spotlight(obj)
             elif cmd == "control_center":
                 res = do_control_center(obj)
+            elif cmd == "desktop":
+                res = do_desktop(obj)
             elif cmd in ("perms", "request_perms"):
                 res = {"ok": True, "ax": True, "screen": True, "listen": True}
             elif cmd == "trusted":

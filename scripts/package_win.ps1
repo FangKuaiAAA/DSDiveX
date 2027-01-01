@@ -8,7 +8,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\package_win.ps1
 param(
   [string]$Name = "DSDiveX",
-  [string]$Version = "0.4.1",
+  [string]$Version = "0.5.0",
   [switch]$WithLlamaVulkan = $true,
   [switch]$WithPython = $true,
   [string]$PythonHome = "",
@@ -77,7 +77,7 @@ $Res = Join-Path $Out "resources"
 $AppRes = Join-Path $Res "app"
 if (Test-Path $AppRes) { Remove-Item -Recurse -Force $AppRes }
 New-Item -ItemType Directory -Force -Path $AppRes | Out-Null
-foreach ($f in @("package.json", "main.js", "preload.js", "LICENSE")) {
+foreach ($f in @("package.json", "main.js", "preload.js", "tray-preload.js", "developer-preload.js", "LICENSE")) {
   $src = Join-Path $Root $f
   if (Test-Path $src) { Copy-Item $src $AppRes }
 }
@@ -138,11 +138,11 @@ if ($WithPython) {
     } else {
       & (Join-Path $Py "python.exe") -m pip install --no-warn-script-location -r (Join-Path $Root "requirements-win.txt")
     }
-    & (Join-Path $Py "python.exe") -c "import numpy, PIL, comtypes, onnxruntime, sounddevice"
+    & (Join-Path $Py "python.exe") -c "import numpy, PIL, comtypes, onnxruntime, sounddevice, sherpa_onnx"
     if ($LASTEXITCODE -ne 0) {
       Write-Warning "bundled Python is missing runtime deps (run pip install -r requirements-win.txt in .venv and re-package, or set DSD_VOICE_PYTHON)"
     } else {
-      Write-Host "[pkg] bundled Python runtime -> resources\python (numpy/PIL/comtypes/onnxruntime/sounddevice OK)"
+      Write-Host "[pkg] bundled Python runtime -> resources\python (numpy/PIL/comtypes/onnxruntime/sounddevice/sherpa_onnx OK)"
     }
   } else {
     Write-Warning "No base Python found for bundling; pass -PythonHome <dir> or set DSD_VOICE_PYTHON at runtime"
@@ -155,7 +155,17 @@ foreach ($dead in @("resources\default_app.asar", "resources\electron.icns")) {
   if (Test-Path $p) { Remove-Item -Force $p }
 }
 
+# 4) copy program-local models (if present): <program dir>\DSDiveXModel
+$ModelSrc = Join-Path $Root "DSDiveXModel"
+if (Test-Path $ModelSrc) {
+  $ModelDst = Join-Path $Out "DSDiveXModel"
+  Copy-Item -Recurse -Force $ModelSrc $ModelDst
+  Write-Host "[pkg] bundled models -> $ModelDst"
+} else {
+  Write-Warning "DSDiveXModel not found under $Root - packaged app will start without local models"
+}
+
 Write-Host "[pkg] done. Run: $exe"
-Write-Host "[pkg] Models (Windows / Vulkan): Documents\DSDiveXMODLE\models\qwen3-asr\{Qwen3-ASR-0.6B-Q8_0.gguf, mmproj-Qwen3-ASR-0.6B-Q8_0.gguf} + models\silero_vad.onnx"
-Write-Host "      (run scripts\get_models_win.ps1, or set DSD_VOICE_MODELS to a models dir)"
+Write-Host "[pkg] Models (Windows / Vulkan): <program dir>\DSDiveXModel\qwen3-asr\{Qwen3-ASR-0.6B-Q8_0.gguf, mmproj-Qwen3-ASR-0.6B-Q8_0.gguf} + DSDiveXModel\silero_vad.onnx"
+Write-Host "      (run scripts\get_models_win.ps1; models are copied into DSDiveX-win-x64\DSDiveXModel when present)"
 Write-Host "      optional overrides: DSD_HELPER_PYTHON / DSD_VOICE_PYTHON / DSD_LLAMA_SERVER"

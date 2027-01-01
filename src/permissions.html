@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <title>DSDiveX · 权限检查</title>
+<link rel="stylesheet" href="./app-menubar.css">
+<script src="./app-menubar.js" defer></script>
 <style>
   :root {
     color-scheme: dark;
@@ -13,25 +15,35 @@
     --text-2: rgba(235, 235, 245, .62);
     --text-3: rgba(235, 235, 245, .38);
     --accent: #0a84ff;
+    --radius: var(--dsd-radius);
+    --radius-inner: var(--dsd-radius-inner);
+    --window-bg:
+      radial-gradient(700px 320px at 50% -120px, rgba(10, 132, 255, .16), transparent 70%),
+      var(--bg);
     --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   }
   * { box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; }
   body {
-    margin: 0; min-height: 100vh;
-    background:
-      radial-gradient(700px 320px at 50% -120px, rgba(10, 132, 255, .16), transparent 70%),
-      var(--bg);
+    margin: 0; height: 100vh;
+    background: var(--window-bg);
     color: var(--text);
     font: 13px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  .wrap { padding: 22px 24px 20px; }
+  .wrap {
+    width: 100%; height: 100vh; overflow-y: auto; overflow-x: hidden;
+    overscroll-behavior: contain; scrollbar-gutter: stable;
+    padding: 22px 24px 20px;
+    background: var(--window-bg);
+  }
+  html.dsd-has-menubar .wrap { height: calc(100vh - var(--dsd-menubar-h)); }
   h1 { margin: 0 0 6px; font-size: 19px; font-weight: 700; letter-spacing: -.02em; display: flex; align-items: center; gap: 10px; }
-  .logo { width: 34px; height: 34px; border-radius: 10px; overflow: hidden; flex: none; background: #10141f;
+  .logo { width: 34px; height: 34px; border-radius: var(--radius-inner); overflow: hidden; flex: none; background: #10141f;
     box-shadow: 0 3px 12px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(255, 255, 255, .08); }
   .logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .sub { color: var(--text-2); font-size: 12px; margin-bottom: 14px; }
-  .card { background: var(--bg-card); border: 1px solid var(--stroke); border-radius: 16px; padding: 4px 16px; margin-bottom: 14px;
+  .card { background: var(--bg-card); border: 1px solid var(--stroke); border-radius: var(--radius); padding: 4px 16px; margin-bottom: 14px;
     box-shadow: 0 1px 0 rgba(255, 255, 255, .05) inset, 0 18px 44px -30px rgba(0, 0, 0, .9); }
   .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 0;
     border-bottom: 1px solid rgba(255, 255, 255, .05); font-size: 12.5px; }
@@ -83,6 +95,7 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const IS_WIN = /windows/i.test(navigator.userAgent || '');
+  const MANUAL_INSPECT = new URLSearchParams(location.search).get('inspect') === '1';
   if (IS_WIN) {
     // Windows 没有 macOS 的 TCC：抓屏/键鼠/全局按键由内置 helper 直接调用 Win32 API，只需麦克风授权
     const set = (id, t) => { const e = $(id); if (e) e.textContent = t; };
@@ -108,8 +121,13 @@
       else { el.textContent = '未授权'; el.className = 'bad'; }
     }
     if (p.all) {
-      $('hint').textContent = '全部权限已就绪，正在关闭…';
-      if (!wasAll) { wasAll = true; setTimeout(() => window.dsapi.closePermissions(), 1200); }
+      if (MANUAL_INSPECT) {
+        $('hint').textContent = '全部权限已就绪，可关闭此窗口。';
+        wasAll = true;
+      } else {
+        $('hint').textContent = '全部权限已就绪，正在关闭…';
+        if (!wasAll) { wasAll = true; setTimeout(() => window.dsapi.closePermissions(), 1200); }
+      }
     } else if (helperErr) {
       wasAll = false;
       $('hint').textContent = '权限检测进程（helper）未能运行，无法检测：' + helperErr;

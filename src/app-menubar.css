@@ -1,0 +1,235 @@
+:root {
+  --dsd-menubar-h: 32px;
+  --dsd-radius: 16px;
+  --dsd-radius-inner: 10px;
+  --dsd-menu-radius: var(--dsd-radius-inner);
+  --dsd-menu-hover: rgba(255, 255, 255, .075);
+  --dsd-menu-active: rgba(255, 255, 255, .11);
+}
+
+@keyframes dsd-repeat-shake {
+  0%, 100% { transform: translateX(0); }
+  18% { transform: translateX(-4px); }
+  36% { transform: translateX(4px); }
+  54% { transform: translateX(-3px); }
+  72% { transform: translateX(2px); }
+  88% { transform: translateX(-1px); }
+}
+.dsd-repeat-shake { animation: dsd-repeat-shake .42s cubic-bezier(.36, .07, .19, .97) both; }
+@media (prefers-reduced-motion: reduce) {
+  .dsd-repeat-shake { animation: none; }
+}
+
+html {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, .18) transparent;
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  min-height: 34px;
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .16);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .26); background-clip: content-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+#dsd-app-menubar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 5000;
+  height: var(--dsd-menubar-h);
+  display: none;
+  align-items: center;
+  gap: 1px;
+  padding: 0 4px 0 8px;
+  color: rgba(235, 235, 245, .74);
+  background: #0f1219;
+  border-bottom: 1px solid rgba(255, 255, 255, .08);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, .28);
+  user-select: none;
+  font: 12.5px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-app-region: no-drag;
+}
+
+html.dsd-has-menubar #dsd-app-menubar { display: flex; }
+html.dsd-has-menubar body { padding-top: var(--dsd-menubar-h) !important; }
+html.dsd-has-menubar body > .app { height: calc(100vh - var(--dsd-menubar-h)) !important; }
+
+.dsd-menubar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 7px 0 3px;
+  margin-right: 2px;
+  color: rgba(245, 245, 247, .88);
+  font-weight: 650;
+  letter-spacing: -.008em;
+}
+
+.dsd-menubar-brand img {
+  width: 17px;
+  height: 17px;
+  border-radius: 4.5px;
+  display: block;
+}
+
+.dsd-menubar-group,
+.dsd-menubar-item {
+  -webkit-appearance: none;
+  appearance: none;
+  border: 0;
+  outline: none;
+  cursor: pointer;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  transition: background-color .1s ease, color .1s ease, transform .12s cubic-bezier(.23, 1, .32, 1);
+}
+
+.dsd-menubar-group {
+  height: 25px;
+  padding: 0 9px;
+  border-radius: var(--dsd-radius-inner);
+  font-weight: 550;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+.dsd-menubar-group:hover,
+.dsd-menubar-group:focus-visible,
+.dsd-menubar-group[aria-expanded="true"] {
+  color: #f5f5f7;
+  background: var(--dsd-menu-hover);
+}
+
+.dsd-menubar-group[aria-expanded="true"] { background: rgba(255, 255, 255, .1); }
+.dsd-menubar-group:active { transform: scale(.97); }
+.dsd-menubar-group:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(10, 132, 255, .7); }
+
+.dsd-menubar-popup {
+  position: fixed;
+  z-index: 5001;
+  min-width: 204px;
+  padding: 5px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: var(--dsd-radius);
+  background: #171b24;
+  box-shadow: 0 22px 52px -14px rgba(0, 0, 0, .82), 0 4px 12px rgba(0, 0, 0, .38), inset 0 1px 0 rgba(255, 255, 255, .1);
+  -webkit-app-region: no-drag;
+  transform-origin: var(--menu-origin, 24px 0);
+  animation: dsdMenuIn .16s cubic-bezier(.23, 1, .34, 1) both;
+}
+
+.dsd-menubar-popup[hidden] { display: none; }
+
+.dsd-menubar-item {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: var(--dsd-menu-radius);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.dsd-menubar-item:hover,
+.dsd-menubar-item:focus-visible {
+  color: #f5f5f7;
+  background: var(--dsd-menu-hover);
+}
+
+.dsd-menubar-item:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(10, 132, 255, .7); }
+.dsd-menubar-item:active { background: var(--dsd-menu-active); transform: scale(.99); }
+
+.dsd-menubar-shortcut {
+  color: rgba(235, 235, 245, .34);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dsd-menubar-separator {
+  height: 1px;
+  margin: 4px 5px;
+  background: rgba(255, 255, 255, .1);
+}
+
+.dsd-menubar-spacer {
+  flex: 1;
+  align-self: stretch;
+  min-width: 16px;
+  -webkit-app-region: no-drag;
+  touch-action: none;
+}
+
+.dsd-menubar-brand {
+  -webkit-app-region: no-drag;
+  touch-action: none;
+}
+
+.dsd-window-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  margin-left: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.dsd-window-btn {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 30px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsd-radius-inner);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  outline: none;
+  color: rgba(235, 235, 245, .68);
+  background: transparent;
+  transition: background-color .1s ease, color .1s ease, transform .12s cubic-bezier(.23, 1, .32, 1);
+}
+
+.dsd-window-btn svg { width: 13px; height: 13px; display: block; }
+.dsd-window-btn:hover,
+.dsd-window-btn:focus-visible { color: #f5f5f7; background: var(--dsd-menu-hover); }
+.dsd-window-btn:active { background: var(--dsd-menu-active); transform: scale(.93); }
+.dsd-window-btn:focus-visible { box-shadow: inset 0 0 0 1.5px rgba(10, 132, 255, .72); }
+.dsd-window-btn.close:hover,
+.dsd-window-btn.close:focus-visible { color: #fff; background: #e81123; }
+.dsd-window-btn.close:active { background: #c50f1f; }
+
+@keyframes dsdMenuIn {
+  from { opacity: 0; transform: translateY(-3px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsd-menubar-popup { animation: none; }
+  .dsd-menubar-group,
+  .dsd-menubar-item,
+  .dsd-window-btn { transition: background-color .1s ease, color .1s ease; }
+  .dsd-menubar-group:active,
+  .dsd-menubar-item:active,
+  .dsd-window-btn:active { transform: none; }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  #dsd-app-menubar,
+  .dsd-menubar-popup {
+    background: #141923;
+    border-color: #4a5363;
+  }
+}
