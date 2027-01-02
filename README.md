@@ -618,7 +618,7 @@ App 为 **ad-hoc 签名**（`com.dsdivex.mac`，带 identifier 的 designated re
 
 3. **首次运行的四项系统权限**：屏幕录制、辅助功能、输入监控、麦克风。首次启动会引导授权，缺任一都会弹引导窗。
 
-> **Windows 用户**：在「文档」下放模型包 `DSDiveX-models-v0.5.0-windows-x64.zip`（直接解压到「文档」，得到 `Documents\DSDiveXModel\qwen3-asr\*.gguf` 与 `DSDiveXModel\silero_vad.onnx`，**macOS 模型包不通用**）；不需要四项 TCC 权限，只有麦克风需要系统授权。没有模型也能用：设置页把识别引擎切到「云端 DeepSeek ASR」或「无语音模式（键入）」。
+> **Windows 用户**：在「文档」下放模型包 `DSDiveX-models-v0.5.0-windows-x64.zip`（直接解压到「文档」，得到 `Documents\DSDiveXModel\qwen3-asr\*.gguf` 与 `DSDiveXModel\README.txt`；VAD 与声纹模型已随 App 内置，**macOS 模型包不通用**）；不需要四项 TCC 权限，只有麦克风需要系统授权。没有模型也能用：设置页把识别引擎切到「云端 DeepSeek ASR」或「无语音模式（键入）」。
 
 ### 15.2 运行
 
@@ -766,11 +766,11 @@ npm start
 
 # 6) 打包
 powershell -ExecutionPolicy Bypass -File scripts\package_win.ps1          # -> dist\DSDiveX-win-x64\DSDiveX.exe
-powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> dist\DSDiveX-models-v0.1.0-windows-x64.zip
+powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> dist\DSDiveX-models-v0.5.0-windows-x64.zip
 ```
 
 - `package_win.ps1` 产物是明文目录：`DSDiveX.exe` + `resources\app\`（含 `native\win\helper.py`、`native\llama-vulkan\`）+ 内嵌 `resources\python\python.exe` 及依赖（numpy / pillow / comtypes / onnxruntime / sounddevice），**目标机器无需安装 Python**；`-WithPython:$false` 可跳过内嵌，`-PythonHome <dir>` 可指定基础 Python，`-OutDir <dir>` 指定输出目录（目录被占用时自动回退到 `<name>-new`）。
-- 模型包 `DSDiveX-models-v0.5.0-windows-x64.zip` 自带顶层 `DSDiveXModel\` 目录（`DSDiveXModel\qwen3-asr\*.gguf`、`silero_vad.onnx`、`README.txt`、`安装说明.txt`），**直接解压到「文档」**即可得到 `%USERPROFILE%\Documents\DSDiveXModel\...`。
+- 模型包 `DSDiveX-models-v0.5.0-windows-x64.zip` 自带顶层 `DSDiveXModel\` 目录（`DSDiveXModel\qwen3-asr\*.gguf` 与中文说明 `README.txt`；VAD 与声纹模型已随 App 内置），**直接解压到「文档」**即可得到 `%USERPROFILE%\Documents\DSDiveXModel\...`。
 - 环境变量：`DSD_HELPER` / `DSD_HELPER_PYTHON` / `DSD_VOICE_PYTHON` / `DSD_LLAMA_SERVER` / `DSD_VOICE_MODELS` / `DSD_VOICE_MAX_CONTEXT` / `DSD_VK_SAFE` / `DSD_NO_VOICE`（详见 §13 与 README.win.md）。
 - 配置与日志位于 Electron `userData` 目录（`config.json`、`runs/`）；模型目录固定为 `%USERPROFILE%\Documents\DSDiveXModel`（macOS 为 `~/Documents/DSDiveXModel`）。
 
@@ -879,6 +879,15 @@ powershell -ExecutionPolicy Bypass -File scripts\package_models_win.ps1   # -> d
 - Electron 升级至 **45.8.3**，修复 `npm audit` 的 Electron / `extract-zip` 高危漏洞并固定批准官方安装脚本；`npm install` 与 `npm audit` 均为 0 漏洞。
 - 模型路径统一到用户「文档」文件夹 `DSDiveXModel`（macOS `~/Documents/DSDiveXModel`、Windows `%USERPROFILE%\Documents\DSDiveXModel`），不随 App/DMG 分发（模型包单独发布，控制在 GitHub 2GiB 资产限制以内）。
 - 版本号升至 **0.5.0**。
+
+---
+
+## 更新日志补充（2027-01-02，0.5.0 修订）
+
+- **托盘「监听」状态**：语音不可用（缺 ASR 模型包、缺 Vulkan 语音后端或语音 worker 报错）时，托盘菜单「监听」复选框自动取消勾选并灰显禁用，并拦截绕过菜单的开关调用；服务未启动但语音配置正常时仍保持原有「灰显且勾选」行为。
+- **授权状态文案**：「全权自动授权」关闭状态文案改为「当前已关闭。启用后不提示、不中断，所有操作全部自动执行。」
+- **Windows 打包与中文说明**：修复 `package_models_win.ps1`、`get_models_win.ps1` 与 `installer_v1.0.iss` 因 UTF-8 无 BOM 在 Windows PowerShell 5.1 / Inno Setup 6 下中文乱码的问题；独立模型包的说明统一为 `README.txt`（UTF-8 with BOM 中文内容），压缩包内文件名改为 ASCII，避免解压后文件名乱码。
+- 补充托盘监听状态单元测试，`node --test` 全部通过。
 
 ---
 

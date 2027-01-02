@@ -1,8 +1,8 @@
-# Build the standalone Windows ASR-only model package (Qwen3-ASR-0.6B GGUF + mmproj).
+﻿# Build the standalone Windows ASR-only model package (Qwen3-ASR-0.6B GGUF + mmproj).
 # Archive layout (top-level DSDiveXModel\ folder; extract directly into the user's Documents folder):
 #   DSDiveXModel/qwen3-asr/Qwen3-ASR-0.6B-<Quant>.gguf
 #   DSDiveXModel/qwen3-asr/mmproj-Qwen3-ASR-0.6B-<Quant>.gguf
-#   DSDiveXModel/README.txt  +  DSDiveXModel/安装说明.txt
+#   DSDiveXModel/README.txt  (UTF-8 with BOM, 中文安装说明)
 # Result: <用户文稿>\DSDiveXModel\...
 # VAD (silero_vad.onnx) and speaker-embedding.onnx are bundled inside the packaged app (resources\DSDiveXModel), NOT in this zip.
 # Prepare the files first with scripts\get_models_win.ps1 or place the GGUF files in Documents\DSDiveXModel\qwen3-asr.
@@ -42,7 +42,7 @@ DSDiveX 独立语音模型包（Windows x64 / Vulkan llama.cpp）
 
   DSDiveXModel\qwen3-asr\Qwen3-ASR-0.6B-$Quant.gguf          语音识别主模型（GGUF）
   DSDiveXModel\qwen3-asr\mmproj-Qwen3-ASR-0.6B-$Quant.gguf   音频投影（mmproj）
-  DSDiveXModel\README.txt / 安装说明.txt                     本说明
+  DSDiveXModel\README.txt                                   本说明（中文安装说明）
 
 说明：语音活动检测（silero_vad.onnx）与说话人声纹模型（speaker-embedding.onnx）已随 DSDiveX 程序内置（resources\DSDiveXModel），无需下载。
 
@@ -59,8 +59,12 @@ DSDiveX 独立语音模型包（Windows x64 / Vulkan llama.cpp）
   - ASR 模型固定放在用户“文档”文件夹\DSDiveXModel，不随程序或安装包分发；VAD 与声纹模型随程序内置。
   - 没有模型也可以先跑：设置页识别引擎选「云端 DeepSeek ASR」，或选「无语音模式（键入）」。
 "@
-Set-Content -Path (Join-Path $Stage "$Top\README.txt") -Value $readme -Encoding UTF8
-Set-Content -Path (Join-Path $Stage "$Top\安装说明.txt") -Value $readme -Encoding UTF8
+# 使用带 BOM 的 UTF-8，确保 Windows 记事本正确识别中文；
+# 压缩包内文件名保持 ASCII，避免 tar.exe 写入 GBK 文件名导致解压后文件名乱码。
+[System.IO.File]::WriteAllText(
+  (Join-Path $Stage "$Top\README.txt"), $readme,
+  (New-Object System.Text.UTF8Encoding($true))
+)
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 if (Test-Path $Out) { Remove-Item -Force $Out }
